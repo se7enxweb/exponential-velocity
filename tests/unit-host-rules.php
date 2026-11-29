@@ -137,6 +137,25 @@ file_put_contents("$outside/x.php", '<?php');
 @symlink("$outside/x.php", "$root/linked.php");
 check('a link with its target\'s owner is followed', Q_WebServer::linksOwnerMatch($root, "$root/linked.php"), true);
 check('a path that climbs is not', Q_WebServer::linksOwnerMatch($root, "$root/../x"), false);
+// A static file arrives at insideRoot() resolved (realpath): the link it came through is asked from resolveStatic()'s record.
+$rs = new ReflectionMethod('Q_WebServer', 'resolveStatic');
+$rs->setAccessible(true);
+$rp = new ReflectionProperty('Q_WebServer', 'rootDir');
+$rp->setAccessible(true);
+$oldRoot = $rp->getValue();
+$rp->setValue(null, $root . '/');
+file_put_contents("$outside/x.ico", 'ico');
+@symlink("$outside/x.ico", "$root/linked.ico");
+$resolved = $rs->invoke(null, '/linked.ico');
+$oldCurrent = Q_WebServer_HostRules::$current;
+Q_WebServer_HostRules::$current = array('followSymlinks' => 'ifOwnerMatch');
+check('a static file reached through a link with its target\'s owner is inside the root', Q_WebServer::insideRoot($resolved), true);
+Q_WebServer_HostRules::$current = array('followSymlinks' => false);
+check('... and not without SymLinksIfOwnerMatch', Q_WebServer::insideRoot($resolved), false);
+Q_WebServer_HostRules::$current = $oldCurrent;
+$rp->setValue(null, $oldRoot);
+@unlink("$root/linked.ico");
+@unlink("$outside/x.ico");
 if (function_exists('posix_getuid') and posix_getuid() === 0 and @lchown("$root/linked.php", 65534)) {
 	check('a link owned by another user is not followed', Q_WebServer::linksOwnerMatch($root, "$root/linked.php"), false);
 }

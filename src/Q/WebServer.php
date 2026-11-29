@@ -1208,9 +1208,23 @@ class Q_WebServer
 		$hc = class_exists('Q_WebServer_HostRules', false) ? Q_WebServer_HostRules::$current : null;
 		$mode = is_array($hc) ? ($hc['followSymlinks'] ?? false) : false;
 		if ($mode === true) return true;
-		if ($mode === 'ifOwnerMatch') return self::linksOwnerMatch(self::$rootDir, $fsPath);
+		if ($mode === 'ifOwnerMatch') {
+			if (self::linksOwnerMatch(self::$rootDir, $fsPath)) return true;
+			// A static file arrives here resolved already (resolveStatic() runs
+			// realpath()), so the links it came through are no longer in the
+			// path: ask them of the path the request named, which resolves to it.
+			// Before, every static file reached through a link (a document root
+			// of links into an installation: favicon.ico, design/) answered 403
+			// where Apache's SymLinksIfOwnerMatch sends it.
+			$from = self::$resolvedFrom[$real] ?? null;
+			return $from !== null and realpath($from) === $real
+				and self::linksOwnerMatch(self::$rootDir, $from);
+		}
 		return false;
 	}
+
+	/** @var array<string,string> resolved static path => the path under the root it was resolved from (resolveStatic) */
+	static $resolvedFrom = array();
 
 	/**
 	 * Whether every symbolic link on the way from $root to $fsPath (the path
@@ -7902,6 +7916,11 @@ WORKER;
 		$fsPath = str_replace(array('/','\\'), DS, $fsPath);
 		$result = (is_dir($fsPath) || is_file($fsPath)) ? $fsPath : null;
 		if (count($pathCache) < 10000) $pathCache[$cacheKey] = $result;
+		// Where a link led out of the root: insideRoot() asks the links of the
+		// named path (SymLinksIfOwnerMatch), which realpath() has dropped.
+		if ($result !== null and $result !== $candidate and count(self::$resolvedFrom) < 10000) {
+			self::$resolvedFrom[$result] = $candidate;
+		}
 		return $result;
 	}
 

@@ -65,7 +65,13 @@ edited down to what a reader actually needs.
 
 ---
 
-## Unreleased
+## v0.0.4.74 — SymLinksIfOwnerMatch for static files reached through a link
+
+2026-11-28
+
+### Fixed
+
+- **Static files behind a link with its target's owner**: a host with `followSymlinks: "ifOwnerMatch"` (Apache's `SymLinksIfOwnerMatch`) answered 403 for every static file reached through a link out of its root, while its PHP scripts ran. The static path is resolved with `realpath()` before the root check, which then no longer saw the link; the check now asks the links of the path the request named. A document root made of links into an installation (`favicon.ico`, `design/`) is served as Apache serves it. Test: `tests/unit-host-rules.php`.
 
 ### Updated
 
