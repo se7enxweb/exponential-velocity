@@ -74,6 +74,7 @@ v0.0.4.74's Windows test run failed: the new static-file link test in `tests/uni
 ### Fixed
 
 - **Windows test run**: the static-file link test of `tests/unit-host-rules.php` runs only where a symbolic link can be made, so the Windows gate passes. Test: `tests/unit-host-rules.php`.
+- **`/favicon.ico` of a configured host**: a host with an entry of its own in `Q.webserver.hosts` (a site moved from Apache) whose root has no `favicon.ico` got the server's logo (200, image/png), where Apache answers 404. The built-in icon is now only for the server's own hosts.
 
 ## v0.0.4.74 — SymLinksIfOwnerMatch for static files reached through a link
 
