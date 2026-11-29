@@ -65,6 +65,16 @@ edited down to what a reader actually needs.
 
 ---
 
+## v0.0.4.75 — v0.0.4.74's Windows tests pass
+
+2026-11-28
+
+v0.0.4.74's Windows test run failed: the new static-file link test in `tests/unit-host-rules.php` could not create its symbolic link on a Windows runner, which lacks the privilege for one. The server itself was not affected. This release carries the same server code as v0.0.4.74 with that test fixed, so its Windows tests pass.
+
+### Fixed
+
+- **Windows test run**: the static-file link test of `tests/unit-host-rules.php` runs only where a symbolic link can be made, so the Windows gate passes. Test: `tests/unit-host-rules.php`.
+
 ## v0.0.4.74 — SymLinksIfOwnerMatch for static files reached through a link
 
 2026-11-28
