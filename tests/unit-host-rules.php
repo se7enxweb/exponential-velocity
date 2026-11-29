@@ -145,14 +145,16 @@ $rp->setAccessible(true);
 $oldRoot = $rp->getValue();
 $rp->setValue(null, $root . '/');
 file_put_contents("$outside/x.ico", 'ico');
-@symlink("$outside/x.ico", "$root/linked.ico");
-$resolved = $rs->invoke(null, '/linked.ico');
-$oldCurrent = Q_WebServer_HostRules::$current;
-Q_WebServer_HostRules::$current = array('followSymlinks' => 'ifOwnerMatch');
-check('a static file reached through a link with its target\'s owner is inside the root', Q_WebServer::insideRoot($resolved), true);
-Q_WebServer_HostRules::$current = array('followSymlinks' => false);
-check('... and not without SymLinksIfOwnerMatch', Q_WebServer::insideRoot($resolved), false);
-Q_WebServer_HostRules::$current = $oldCurrent;
+// (Only where a link can be made: Windows runners without the privilege for one skip it.)
+if (DIRECTORY_SEPARATOR === '/' and @symlink("$outside/x.ico", "$root/linked.ico")) {
+	$resolved = $rs->invoke(null, '/linked.ico');
+	$oldCurrent = Q_WebServer_HostRules::$current;
+	Q_WebServer_HostRules::$current = array('followSymlinks' => 'ifOwnerMatch');
+	check('a static file reached through a link with its target\'s owner is inside the root', Q_WebServer::insideRoot($resolved), true);
+	Q_WebServer_HostRules::$current = array('followSymlinks' => false);
+	check('... and not without SymLinksIfOwnerMatch', Q_WebServer::insideRoot($resolved), false);
+	Q_WebServer_HostRules::$current = $oldCurrent;
+}
 $rp->setValue(null, $oldRoot);
 @unlink("$root/linked.ico");
 @unlink("$outside/x.ico");
