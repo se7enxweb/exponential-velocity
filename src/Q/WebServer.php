@@ -4055,8 +4055,10 @@ class Q_WebServer
 		$assetMap['/Q/prism.js'] = array(__DIR__ . DS . 'prism.js', 'application/javascript');
 		$assetMap['/Q/prism.css'] = array(__DIR__ . DS . 'prism.css', 'text/css');
 		// Issue #17: only fall back to built-in favicon when the app has none
+		// A host with an entry of its own (a site moved from Apache) answers as
+		// Apache does there: 404, not the server's logo.
 		$appFavicon = self::$rootDir . 'favicon.ico';
-		if (!file_exists($appFavicon)) {
+		if (!file_exists($appFavicon) and !self::configuredHost()) {
 			$assetMap['/favicon.ico'] = array(__DIR__ . DS . 'logo.png', 'image/png');
 		}
 		if (isset($assetMap[$path])) {
