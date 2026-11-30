@@ -65,6 +65,14 @@ edited down to what a reader actually needs.
 
 ---
 
+## v0.0.4.76 — a host's index list is the whole DirectoryIndex
+
+2026-11-30
+
+### Fixed
+
+- **Directory index of a configured host**: a host with an index list of its own in `Q.webserver.hosts` (a site moved from Apache, whose `DirectoryIndex` names only `index.php`) and a directory that holds none of the listed files, only an `index.html`, was answered with that `index.html` (200) from the server's own default list. Apache answers 403 there (no `Indexes`). Such a directory, asked for with its trailing slash, now answers 403 with the host's error document; asked without the slash it is still redirected to it first. Directory listings are not part of this change. Tests: `tests/unit-host-rules.php`, `tests/host-rules.sh`.
+
 ## v0.0.4.75 — v0.0.4.74's Windows tests pass
 
 2026-11-28
