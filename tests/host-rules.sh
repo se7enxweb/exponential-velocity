@@ -37,6 +37,7 @@ body() { local h=$1 p=$2; shift 2; curl -s --max-time 5 -H "Host: $h" "$@" "http
 
 R="$TMP/site"; mkdir -p "$R/admin" "$R/attachments" "$R/var/cache" "$R/docs" "$R/old" "$R/img"
 printf 'pic\n' > "$R/img/a.txt"
+mkdir -p "$R/onlyhtml"; printf 'the html index\n' > "$R/onlyhtml/index.html"
 printf '<?php echo "front ", $_SERVER["REQUEST_URI"] ?? "", "\\n";\n' > "$R/index.php"
 printf 'admin page\n' > "$R/admin/start.html"   # the host's index list names start.html (index.html alone is 403, as Apache)
 printf 'secret\n' > "$R/attachments/file.txt"
@@ -75,6 +76,7 @@ cat > "$TMP/conf.json" <<JSON
   "broken.test": { "root": "$R", "access": { "auth": [ { "dir": "", "realm": "Site", "userFile": "$TMP/missing.users" } ] } },
   "empty.test": { "root": "$TMP/empty", "errorDocuments": { "403": "$TMP/e403.html" } },
   "list.test": { "root": "$R", "indexes": [ { "dir": "", "on": true }, { "dir": "old/", "on": false } ] },
+  "listidx.test": { "root": "$R", "index": ["index.php"], "indexes": [ { "dir": "", "on": true } ] },
   "alias.test": "site.test",
   "dangling.test": "nowhere.test",
   "moved.test": { "root": "$TMP/empty", "serverRewrite": [
@@ -135,6 +137,11 @@ l=$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' --max-time 5 -H "Host
 c=$(code list.test /var/); b=$(body list.test /var/)
 [ "$c" = 200 ] && printf '%s' "$b" | grep -q 'cache' && ok "indexes on: a directory without an index file is listed" || bad "listing on: $c"
 [ "$(code list.test /old/)" = 403 ] && ok "indexes off below (-Indexes): 403" || bad "listing off below: $(code list.test /old/)"
+c=$(code listidx.test /var/); b=$(body listidx.test /var/)
+[ "$c" = 200 ] && printf '%s' "$b" | grep -q 'cache' && ok "a host with its own DirectoryIndex and Options +Indexes lists a directory without its index (not 403)" || bad "listidx /var/: $c"
+b=$(body listidx.test /onlyhtml/)
+printf '%s' "$b" | grep -q 'index.html' && ! printf '%s' "$b" | grep -q 'the html index' && ok "its list names index.php only: a directory with only index.html is listed, not served that file" || bad "listidx onlyhtml: $(printf '%s' "$b" | head -c 80)"
+[ "$(body site.test /docs/)" = "docs index" ] && [ "$(code site.test /onlyhtml/)" = 403 ] && ok "without Indexes: the host's own index file is served, a directory with none of them is 403" || bad "site.test index: $(code site.test /onlyhtml/)"
 [ "$(code site.test /img/)" = 403 ] && ok "a configured host without indexes lists nothing, /img/ included (Apache without Indexes)" || bad "configured /img/: $(code site.test /img/)"
 
 echo; echo "  passed: $PASS  failed: $FAIL"

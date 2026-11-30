@@ -3586,7 +3586,7 @@ class Q_WebServer
 				return array('status'=>301, 'body'=>'',
 					'headers'=>array('Location'=>$path.'/'));
 			}
-			foreach (array('index.html','index.php') as $idx) {
+			foreach (self::indexFiles() as $idx) {
 				$ip = $fsPath.DS.$idx;
 				if (is_file($ip)) { $fsPath = $ip; break; }
 			}
@@ -4389,7 +4389,7 @@ class Q_WebServer
 				return false;
 			}
 			// Check for index files
-			foreach (array('index.html', 'index.php') as $idx) {
+			foreach (self::indexFiles() as $idx) {
 				$indexPath = $fsPath . DS . $idx;
 				if (is_file($indexPath)) {
 					$fsPath = $indexPath;
@@ -5814,6 +5814,29 @@ WORKER;
 			if (preg_match(self::ensureRegex($regex), $urlPath)) return (bool) $enabled;
 		}
 		return false;
+	}
+
+	/**
+	 * The index files a directory is answered with: a configured host's own list (Apache's DirectoryIndex, written
+	 * as Q.webserver.hosts.<host>.index), else the server's index.html and index.php. With the host's list a
+	 * directory holding only index.html, where the list names index.php, is listed (Options +Indexes) or refused,
+	 * as under Apache, not served that index.html.
+	 *
+	 * @method indexFiles
+	 * @static
+	 * @return {array}
+	 */
+	static function indexFiles()
+	{
+		if (self::configuredHost() and !empty(Q_WebServer_HostRules::$current['index'])) {
+			$out = array();
+			foreach ((array) Q_WebServer_HostRules::$current['index'] as $i) {
+				$i = basename((string) $i);
+				if ($i !== '') $out[] = $i;
+			}
+			if ($out) return $out;
+		}
+		return array('index.html', 'index.php');
 	}
 
 	/**

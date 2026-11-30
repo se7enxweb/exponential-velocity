@@ -146,7 +146,11 @@ class Q_WebServer_HostRules
 				// one ("/" or ".../") without any of its files is refused (403, Apache without Indexes), never
 				// served from the server's own defaults (index.html where the list says only index.php). A
 				// directory asked without its slash goes on: the server redirects it to the slash first.
-				if (!$found and ($rel === '' or substr($rel, -1) === '/') and is_dir($dir)) {
+				// Unless the host lists that directory (its "indexes", Apache's Options +Indexes): then the
+				// server's listing answers, as mod_autoindex does when no DirectoryIndex file is there
+				// (mirror.exponential.se7enx.com on cluster, 2026-11-30: 403 where Apache lists the mirror).
+				if (!$found and ($rel === '' or substr($rel, -1) === '/') and is_dir($dir)
+					and !Q_WebServer::hostIndexed('/' . $rel, (array) ($hc['indexes'] ?? array()))) {
 					return self::answer(403, 'Forbidden');
 				}
 			}
