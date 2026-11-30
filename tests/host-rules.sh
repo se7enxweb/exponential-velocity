@@ -35,7 +35,8 @@ code() {  # code <host> <path> [curl args]
 }
 body() { local h=$1 p=$2; shift 2; curl -s --max-time 5 -H "Host: $h" "$@" "http://127.0.0.1:$PORT$p"; }
 
-R="$TMP/site"; mkdir -p "$R/admin" "$R/attachments" "$R/var/cache" "$R/docs" "$R/old"
+R="$TMP/site"; mkdir -p "$R/admin" "$R/attachments" "$R/var/cache" "$R/docs" "$R/old" "$R/img"
+printf 'pic\n' > "$R/img/a.txt"
 printf '<?php echo "front ", $_SERVER["REQUEST_URI"] ?? "", "\\n";\n' > "$R/index.php"
 printf 'admin page\n' > "$R/admin/start.html"   # the host's index list names start.html (index.html alone is 403, as Apache)
 printf 'secret\n' > "$R/attachments/file.txt"
@@ -73,6 +74,7 @@ cat > "$TMP/conf.json" <<JSON
   "locked.test": { "root": "$R", "access": { "auth": [ { "dir": "", "realm": "Site", "userFile": "$TMP/bcrypt.users" } ] } },
   "broken.test": { "root": "$R", "access": { "auth": [ { "dir": "", "realm": "Site", "userFile": "$TMP/missing.users" } ] } },
   "empty.test": { "root": "$TMP/empty", "errorDocuments": { "403": "$TMP/e403.html" } },
+  "list.test": { "root": "$R", "indexes": [ { "dir": "", "on": true }, { "dir": "old/", "on": false } ] },
   "moved.test": { "root": "$TMP/empty", "serverRewrite": [
       { "pattern": "^/\\\\.well-known/acme-challenge/", "target": "-", "flags": { "L": true } },
       { "pattern": "^/(.*)\$", "target": "https://site.example/\$1", "flags": { "R": 301, "L": true } } ] }
@@ -121,6 +123,12 @@ c=$(code empty.test /); b=$(body empty.test /)
 [ "$c" = 403 ] && [ "$b" = "custom forbidden" ] && ok "a configured host with no index: 403 with its error document, never the welcome page" || bad "empty root: $c $(printf '%s' "$b" | head -c 80)"
 l=$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' --max-time 5 -H "Host: moved.test" "http://127.0.0.1:$PORT/a/b?c=1")
 [ "$l" = "301 https://site.example/a/b?c=1" ] && ok "server-context rule redirects the whole host" || bad "server rule: $l"
+
+# Options Indexes per host (vcc writes "indexes" from a site's Options +Indexes / -Indexes): the deepest entry decides.
+c=$(code list.test /var/); b=$(body list.test /var/)
+[ "$c" = 200 ] && printf '%s' "$b" | grep -q 'cache' && ok "indexes on: a directory without an index file is listed" || bad "listing on: $c"
+[ "$(code list.test /old/)" = 403 ] && ok "indexes off below (-Indexes): 403" || bad "listing off below: $(code list.test /old/)"
+[ "$(code site.test /img/)" = 403 ] && ok "a configured host without indexes lists nothing, /img/ included (Apache without Indexes)" || bad "configured /img/: $(code site.test /img/)"
 
 echo; echo "  passed: $PASS  failed: $FAIL"
 [ "$FAIL" -eq 0 ]

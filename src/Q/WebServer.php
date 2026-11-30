@@ -5796,6 +5796,13 @@ WORKER;
 	 */
 	static function isIndexed($urlPath)
 	{
+		// A configured host (Q.webserver.hosts.<host>) lists exactly the directories its own "indexes" entries
+		// switch on, as Apache's Options Indexes / -Indexes per directory: [{"dir": "", "on": true},
+		// {"dir": "private/", "on": false}], the deepest entry that covers the path deciding; none: no listing
+		// (Apache answers 403). The server-wide patterns below are for hosts without a configuration.
+		if (self::configuredHost()) {
+			return self::hostIndexed($urlPath, (array) (Q_WebServer_HostRules::$current['indexes'] ?? array()));
+		}
 		static $patterns = null;
 		if ($patterns === null) {
 			$patterns = Q_Config::get('Q', 'web', 'indexed', 'paths', array(
@@ -5806,6 +5813,34 @@ WORKER;
 			if (preg_match(self::ensureRegex($regex), $urlPath)) return (bool) $enabled;
 		}
 		return false;
+	}
+
+	/**
+	 * Whether a configured host's "indexes" entries list the directory at $urlPath: the deepest entry whose
+	 * "dir" ("" for the document root, "a/b/" below it) covers the path decides; no entry, no listing.
+	 *
+	 * @method hostIndexed
+	 * @static
+	 * @param {string} $urlPath
+	 * @param {array} $entries
+	 * @return {boolean}
+	 */
+	static function hostIndexed($urlPath, array $entries)
+	{
+		$rel = ltrim((string) $urlPath, '/');
+		if ($rel !== '' and substr($rel, -1) !== '/') $rel .= '/';
+		$on = false;
+		$depth = -1;
+		foreach ($entries as $e) {
+			if (!is_array($e)) continue;
+			$dir = (string) ($e['dir'] ?? '');
+			if ($dir !== '' and strncmp($rel, $dir, strlen($dir)) !== 0) continue;
+			if (strlen($dir) > $depth) {
+				$depth = strlen($dir);
+				$on = !empty($e['on']);
+			}
+		}
+		return $on;
 	}
 
 	// ── Directory listing ────────────────────────────────
