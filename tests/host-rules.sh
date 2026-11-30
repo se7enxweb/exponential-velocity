@@ -75,6 +75,8 @@ cat > "$TMP/conf.json" <<JSON
   "broken.test": { "root": "$R", "access": { "auth": [ { "dir": "", "realm": "Site", "userFile": "$TMP/missing.users" } ] } },
   "empty.test": { "root": "$TMP/empty", "errorDocuments": { "403": "$TMP/e403.html" } },
   "list.test": { "root": "$R", "indexes": [ { "dir": "", "on": true }, { "dir": "old/", "on": false } ] },
+  "alias.test": "site.test",
+  "dangling.test": "nowhere.test",
   "moved.test": { "root": "$TMP/empty", "serverRewrite": [
       { "pattern": "^/\\\\.well-known/acme-challenge/", "target": "-", "flags": { "L": true } },
       { "pattern": "^/(.*)\$", "target": "https://site.example/\$1", "flags": { "R": 301, "L": true } } ] }
@@ -123,6 +125,11 @@ c=$(code empty.test /); b=$(body empty.test /)
 [ "$c" = 403 ] && [ "$b" = "custom forbidden" ] && ok "a configured host with no index: 403 with its error document, never the welcome page" || bad "empty root: $c $(printf '%s' "$b" | head -c 80)"
 l=$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' --max-time 5 -H "Host: moved.test" "http://127.0.0.1:$PORT/a/b?c=1")
 [ "$l" = "301 https://site.example/a/b?c=1" ] && ok "server-context rule redirects the whole host" || bad "server rule: $l"
+
+# A host alias ("alias.test": "site.test") shares the named host's rules (one copy in memory).
+[ "$(code alias.test /attachments/file.txt)" = 403 ] && [ "$(code alias.test /admin/)" = 401 ] && [ "$(body alias.test /docs/)" = "docs index" ] \
+    && ok "a host alias has its host's deny, password and index list" || bad "alias: $(code alias.test /attachments/file.txt) $(code alias.test /admin/)"
+[ "$(code dangling.test /attachments/file.txt)" != 403 ] && ok "an alias of a missing host has no rules (not an error)" || bad "dangling alias"
 
 # Options Indexes per host (vcc writes "indexes" from a site's Options +Indexes / -Indexes): the deepest entry decides.
 c=$(code list.test /var/); b=$(body list.test /var/)

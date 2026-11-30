@@ -821,6 +821,8 @@ if ($confDirs) {
 if ($opts['config']) {
 	Q_Config::load($opts['config']);
 }
+// Host aliases ("www.example.com": "example.com") share their host's rules, one copy in memory.
+if (class_exists('Q_WebServer_HostRules')) Q_WebServer_HostRules::resolveAliases();
 
 // Certificate events on the console, at the verbosity asked for: --quiet
 // (errors only), the default one line, --verbose (every provider tried) and

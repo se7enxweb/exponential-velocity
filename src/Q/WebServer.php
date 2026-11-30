@@ -2496,6 +2496,7 @@ class Q_WebServer
 						$data = @json_decode(file_get_contents($cf), true);
 						if ($data && is_array($data)) {
 							Q_Config::merge($data);
+							if (class_exists('Q_WebServer_HostRules')) Q_WebServer_HostRules::resolveAliases();
 							fwrite(STDERR, date('H:i:s') . " config reloaded: $cf\n");
 						}
 					}

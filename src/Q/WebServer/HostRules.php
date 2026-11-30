@@ -47,6 +47,37 @@ class Q_WebServer_HostRules
 	static $userFiles = array();
 
 	/**
+	 * Host aliases in Q.webserver.hosts: an entry that is a string names another host whose entry it shares
+	 * ("www.example.com": "example.com"). Resolved once, after the configuration is read: every alias then holds
+	 * the same array, which PHP keeps once in memory, so a site with hundreds of names (a Plesk site with its
+	 * aliases) costs one copy of its rules instead of one per name. A name of a missing or non-array entry, or a
+	 * chain, is dropped (no entry: the host has no rules). Returns how many aliases were resolved.
+	 * @method resolveAliases
+	 * @static
+	 * @return {integer}
+	 */
+	static function resolveAliases()
+	{
+		$hosts = Q_Config::get('Q', 'webserver', 'hosts', array());
+		if (!is_array($hosts)) return 0;
+		$n = 0;
+		$changed = false;
+		foreach ($hosts as $name => $v) {
+			if (!is_string($v)) continue;
+			$target = strtolower(trim($v));
+			if (isset($hosts[$target]) and is_array($hosts[$target])) {
+				$hosts[$name] = $hosts[$target];
+				$n++;
+			} else {
+				unset($hosts[$name]);
+			}
+			$changed = true;
+		}
+		if ($changed) Q_Config::set('Q', 'webserver', 'hosts', $hosts);
+		return $n;
+	}
+
+	/**
 	 * Apply the rules of the request's host. $parsed may be changed (an
 	 * internal rewrite: path and query). Returns null to go on, or an answer
 	 * array('status' =>, 'headers' =>, 'body' =>) to send as it is.
