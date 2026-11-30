@@ -29,10 +29,12 @@ $root = sys_get_temp_dir() . '/unit-host-rules-' . getmypid();
 @mkdir("$root/admin/deep", 0755, true);
 @mkdir("$root/docs", 0755, true);
 @mkdir("$root/sub", 0755, true);
-file_put_contents("$root/admin/index.html", 'a');
+file_put_contents("$root/admin/start.html", 'a');
 file_put_contents("$root/docs/start.html", 'd');
 file_put_contents("$root/plain.txt", 'p');
 file_put_contents("$root/sub/real.txt", 'r');
+@mkdir("$root/htmlonly", 0755, true);
+file_put_contents("$root/htmlonly/index.html", 'h');
 $users = "$root.users";
 file_put_contents($users, "alice:" . password_hash('s3cret', PASSWORD_BCRYPT) . "\n"
 	. "bob:\$apr1\$Ab3dEf9h\$" . "PLACEHOLDER\n" . "carol:{SHA}" . base64_encode(sha1('pw', true)) . "\n");
@@ -80,13 +82,13 @@ function req($path, $auth = null, $ua = '')
 check('/admin/ without a password', req('/admin/'), '401');
 check('/admin (no slash) without a password', req('/admin'), '401');
 check('/admin/deep/x without a password', req('/admin/deep/x'), '401');
-check('/admin/ bcrypt right', req('/admin/', 'alice:s3cret'), 'pass /admin/');
+check('/admin/ bcrypt right', req('/admin/', 'alice:s3cret'), 'pass /admin/start.html');
 check('/admin/ bcrypt wrong', req('/admin/', 'alice:x'), '401');
 if (strncmp($openssl, '$apr1$', 6) === 0) {
-	check('/admin/ apr1 right', req('/admin/', 'bob:hunter2'), 'pass /admin/');
+	check('/admin/ apr1 right', req('/admin/', 'bob:hunter2'), 'pass /admin/start.html');
 	check('/admin/ apr1 wrong', req('/admin/', 'bob:hunter3'), '401');
 }
-check('/admin/ {SHA} right', req('/admin/', 'carol:pw'), 'pass /admin/');
+check('/admin/ {SHA} right', req('/admin/', 'carol:pw'), 'pass /admin/start.html');
 check('/administrator is not /admin/', req('/administrator'), 'pass /index.php');
 check('deny dir', req('/private/x'), '403');
 check('deny dir via dots', req('/docs/../private/x'), '403');
@@ -101,6 +103,9 @@ check('front controller', req('/clean/url'), 'pass /index.php');
 check('%{ENV:REDIRECT_STATUS} is empty on the request as asked', req('/app.php/abc'), '301 /abc');
 check('existing file', req('/plain.txt'), 'pass /plain.txt');
 check('directory index', req('/docs/'), 'pass /docs/start.html');
+check('a directory with none of the index list (only index.html) is 403, as Apache without Indexes', req('/htmlonly/'), '403');
+check('the same directory without its slash goes on (the server redirects it first)', req('/htmlonly'), 'pass /htmlonly');
+check('a file in that directory is served', req('/htmlonly/index.html'), 'pass /htmlonly/index.html');
 check('subdirectory rules with RewriteBase', req('/sub/x/7'), 'pass /sub/real.txt?k=7');
 
 // The virtual host's own rules (server context, from vhost.conf): whole URL path, before access and .htaccess.

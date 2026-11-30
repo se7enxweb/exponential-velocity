@@ -102,12 +102,21 @@ class Q_WebServer_HostRules
 		if (!empty($hc['index']) and $root !== '') {
 			$dir = $root . '/' . $rel;
 			if ($rel === '' or substr($rel, -1) === '/' or is_dir($dir)) {
+				$found = false;
 				foreach ((array) $hc['index'] as $idx) {
 					$idx = basename((string) $idx);
 					if ($idx !== '' and is_file(rtrim($dir, '/') . '/' . $idx)) {
 						$parsed['path'] = '/' . ($rel === '' ? '' : rtrim($rel, '/') . '/') . $idx;
+						$found = true;
 						break;
 					}
+				}
+				// The host's index list is the whole list, as Apache's DirectoryIndex: a directory asked for as
+				// one ("/" or ".../") without any of its files is refused (403, Apache without Indexes), never
+				// served from the server's own defaults (index.html where the list says only index.php). A
+				// directory asked without its slash goes on: the server redirects it to the slash first.
+				if (!$found and ($rel === '' or substr($rel, -1) === '/') and is_dir($dir)) {
+					return self::answer(403, 'Forbidden');
 				}
 			}
 		}

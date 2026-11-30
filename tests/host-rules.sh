@@ -37,7 +37,7 @@ body() { local h=$1 p=$2; shift 2; curl -s --max-time 5 -H "Host: $h" "$@" "http
 
 R="$TMP/site"; mkdir -p "$R/admin" "$R/attachments" "$R/var/cache" "$R/docs" "$R/old"
 printf '<?php echo "front ", $_SERVER["REQUEST_URI"] ?? "", "\\n";\n' > "$R/index.php"
-printf 'admin page\n' > "$R/admin/index.html"
+printf 'admin page\n' > "$R/admin/start.html"   # the host's index list names start.html (index.html alone is 403, as Apache)
 printf 'secret\n' > "$R/attachments/file.txt"
 printf 'ini\n' > "$R/.user.ini"
 printf 'log\n' > "$R/debug.log"
