@@ -65,6 +65,14 @@ edited down to what a reader actually needs.
 
 ---
 
+## v0.0.4.78 — host aliases: one copy of a site's rules for all its names
+
+2026-11-30
+
+### Added
+
+- **Host aliases in `Q.webserver.hosts`**: an entry that is a string names the host whose entry it shares — `"www.example.com": "example.com"`. They are resolved once after the configuration is read, and again after a hot reload, so every alias holds the same array and PHP keeps it once in memory. A site with hundreds of names (a Plesk site and its aliases, written by vcc) costs one copy of its rules instead of one per name: on cluster, se7enx.com's 264 names had made an instance file of 50 MB. An alias of a missing host is dropped (no rules, no error). Tests: `tests/host-rules.sh`.
+
 ## v0.0.4.77 — directory listings per host, as Apache's Options Indexes
 
 2026-11-30
