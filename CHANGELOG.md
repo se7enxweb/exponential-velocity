@@ -65,6 +65,18 @@ edited down to what a reader actually needs.
 
 ---
 
+## v0.0.4.77 — directory listings per host, as Apache's Options Indexes
+
+2026-11-30
+
+### Added
+
+- **Directory listings of a configured host**: a host in `Q.webserver.hosts` lists exactly the directories its own `indexes` entries switch on — `[{"dir": "", "on": true}, {"dir": "private/", "on": false}]`, the deepest entry that covers the path deciding — as Apache's `Options +Indexes` / `-Indexes` do per directory. A tool that moves a site from Apache (vcc) writes them from the site's `Options` lines, so a file mirror or a download area keeps its listings. The listing is Velocity's own; mod_autoindex's layout settings are not copied. Tests: `tests/host-rules.sh`.
+
+### Fixed
+
+- **A configured host without listings lists nothing**: such a host used the server-wide `Q.web.indexed.paths` patterns, whose default lists every `/img/` directory; Apache, without `Indexes`, answers 403 there, and so does Velocity now. Hosts without a configuration keep the server-wide patterns.
+
 ## v0.0.4.76 — a host's index list is the whole DirectoryIndex
 
 2026-11-30
