@@ -65,6 +65,15 @@ edited down to what a reader actually needs.
 
 ---
 
+## v0.0.4.79 — a host's DirectoryIndex and its listings together
+
+2026-11-30
+
+### Fixed
+
+- **Listing a directory without an index file**: v0.0.4.76 answered 403 for any directory of a configured host that held none of the host's index files, before v0.0.4.77's per-host listing was asked. A file mirror whose `DirectoryIndex` names `index.php` was refused at its root, where Apache with `Options +Indexes` lists it. The 403 now stands only for a directory the host does not list.
+- **A configured host's index files**: a directory is answered with the host's own index list, not the server's `index.html` and `index.php`, so a directory with only `index.html`, where the list names `index.php`, is listed or refused as under Apache. Tests: `tests/host-rules.sh`.
+
 ## v0.0.4.78 — host aliases: one copy of a site's rules for all its names
 
 2026-11-30
