@@ -679,9 +679,38 @@ class Q_WebServer_Cache
 					$app = self::put($parsed, $app);
 				}
 			}
-			return $app;
+			return self::withDefaultContentType($app);
 		}
-		return $own;
+		return self::withDefaultContentType($own);
+	}
+
+	/**
+	 * A stored answer of a script that never called header() has no
+	 * Content-Type: the worker's send path adds PHP's default_mimetype with
+	 * default_charset ("text/html; charset=UTF-8", as mod_php and fpm do), but
+	 * the entry is filed before that, and the HIT went out as a bare
+	 * "text/html" -- the first visitor got the charset, every later one did
+	 * not (api.exponential.earth's index.php, 2026-11-30). The same default
+	 * is given here, so a HIT carries what the MISS carried.
+	 * @method withDefaultContentType
+	 * @static
+	 * @param {array|null} $entry
+	 * @return {array|null}
+	 */
+	static function withDefaultContentType($entry)
+	{
+		if (!is_array($entry)) return $entry;
+		$status = (int) ($entry['status'] ?? 200);
+		if ($status === 204 or $status === 304) return $entry;
+		$headers = isset($entry['headers']) && is_array($entry['headers']) ? $entry['headers'] : array();
+		foreach ($headers as $k => $v) {
+			if (strcasecmp((string) $k, 'Content-Type') === 0) return $entry;
+		}
+		$mime = (string) ini_get('default_mimetype');
+		$charset = (string) ini_get('default_charset');
+		$headers['Content-Type'] = ($mime === '' ? 'text/html' : $mime) . ($charset === '' ? '' : '; charset=' . $charset);
+		$entry['headers'] = $headers;
+		return $entry;
 	}
 
 	/**
