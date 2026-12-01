@@ -75,16 +75,26 @@ if (!defined('QBIX_SERVER_BUILD') && is_file(dirname(__DIR__) . '/qbix-build.php
 	@include dirname(__DIR__) . '/qbix-build.php';
 }
 
+// The commit and release tag of a source checkout, read from its .git files (Q_WebServer_GitHead): no git process.
+$__head = array('', '');
+if (file_exists(dirname(__DIR__) . '/.git') && is_file(dirname(__DIR__) . '/src/Q/WebServer/GitHead.php')) {
+	require_once dirname(__DIR__) . '/src/Q/WebServer/GitHead.php';
+	$__head = Q_WebServer_GitHead::read(dirname(__DIR__));
+}
+
 // The build identifier. In a phar the stub already defined these from the
-// stamp written at build time; running from source there is no stamp, so ask
-// git directly, and fall back to 'source' where even that is unavailable.
+// stamp written at build time; running from source there is no stamp, so it
+// is read from the checkout's .git files (no git process; git only when the
+// files do not say), and 'source' where even that is unavailable. "-dirty"
+// (changed files) is asked of git only with QBIX_BUILD_DIRTY=1: git status
+// walks the whole tree, which is what made a start slow under load.
 if (!defined('QBIX_SERVER_BUILD')) {
 	// cmd.exe has no /dev/null: it answers "The system cannot find the path
 	// specified." on standard error and runs nothing.
 	$__quiet = DIRECTORY_SEPARATOR === '\\' ? ' 2>NUL' : ' 2>/dev/null';
-	$__sha = @trim((string) @shell_exec('git -C ' . escapeshellarg(dirname(__DIR__))
+	$__sha = $__head[0] !== '' ? $__head[0] : @trim((string) @shell_exec('git -C ' . escapeshellarg(dirname(__DIR__))
 		. ' rev-parse --short HEAD' . $__quiet));
-	if ($__sha !== '') {
+	if ($__sha !== '' && getenv('QBIX_BUILD_DIRTY') === '1') {
 		$__dirtyOut = (string) @shell_exec('git -C ' . escapeshellarg(dirname(__DIR__))
 			. ' status --porcelain' . $__quiet);
 		foreach (explode("\n", $__dirtyOut) as $__l) {
@@ -105,12 +115,23 @@ if (!defined('QBIX_SERVER_BUILD_DATE')) define('QBIX_SERVER_BUILD_DATE', gmdate(
 // time; from source, ask git for the nearest release tag; else fall back to
 // the upstream number so the label is never empty.
 if (!defined('QBIX_SHIP_VERSION')) {
-	$__ship = @trim((string) @shell_exec('git -C ' . escapeshellarg(dirname(__DIR__))
-		. ' describe --tags --abbrev=0 --match ' . escapeshellarg('v0.0.*')
-		. (DIRECTORY_SEPARATOR === '\\' ? ' 2>NUL' : ' 2>/dev/null')));
+	// The release tag at HEAD from the .git files; between releases the newest
+	// release the CHANGELOG names (what git describe --abbrev=0 answers); git
+	// only when neither says.
+	$__ship = $__head[1];
+	if ($__ship === '' && file_exists(dirname(__DIR__) . '/.git')
+		&& preg_match('/^## (v0\.0\.[0-9.]+)/m', (string) @file_get_contents(dirname(__DIR__) . '/CHANGELOG.md', false, null, 0, 65536), $__m)) {
+		$__ship = $__m[1];
+	}
+	if ($__ship === '') {
+		$__ship = @trim((string) @shell_exec('git -C ' . escapeshellarg(dirname(__DIR__))
+			. ' describe --tags --abbrev=0 --match ' . escapeshellarg('v0.0.*')
+			. (DIRECTORY_SEPARATOR === '\\' ? ' 2>NUL' : ' 2>/dev/null')));
+	}
 	define('QBIX_SHIP_VERSION', $__ship !== '' ? $__ship : ('v' . QBIX_SERVER_VERSION));
-	unset($__ship);
+	unset($__ship, $__m);
 }
+unset($__head);
 
 /**
  * Version and build as one string, e.g. "1.5.0+4002cee". The build is semver
