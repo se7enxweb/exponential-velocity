@@ -20,6 +20,7 @@ param(
     [int]$Requests = 300,
     [int]$Concurrency = 8,
     [int]$StartSeconds = 240,
+    [int]$RequestTimeout = 120,
     [string]$LogDir = ""
 )
 . (Join-Path $PSScriptRoot "common.ps1")
@@ -27,7 +28,15 @@ param(
 $base = Join-Path ([System.IO.Path]::GetTempPath()) ("vc-exp-" + [guid]::NewGuid().ToString("N").Substring(0, 8))
 New-Item -ItemType Directory -Force -Path $base | Out-Null
 $conf = Join-Path $base "conf.json"
-[IO.File]::WriteAllText($conf, '{"Q":{"web":{"cache":{"enabled":false}},"webserver":{"poolMode":"portable","maxRequests":100000}}}')
+# The first request to each siteaccess compiles its templates, in a worker
+# that has served nothing yet. On a hosted runner that takes 4-8 s, but a slow
+# one took over 30 s for /editor/ (windows-2025, PHP 8.5, 2026-12-01) and the
+# default requestTimeout of 30 s answered it 504. This test is about the pages,
+# not about how fast a cold runner compiles them, so a request gets
+# $RequestTimeout seconds here. curl waits longer than that, so a worker that
+# hangs still shows as the server's 504, not as curl giving up.
+[IO.File]::WriteAllText($conf, '{"Q":{"web":{"cache":{"enabled":false}},"webserver":{"poolMode":"portable","maxRequests":100000,"requestTimeout":' + $RequestTimeout + '}}}')
+$coldWait = @("--max-time", "$($RequestTimeout + 30)")
 $pidFile = Join-Path $base "vc.pid"; $log = Join-Path $base "server.log"
 $url = "http://127.0.0.1:$Port"
 Write-Host "PHP:  $(& $Php -v | Select-Object -First 1)"
@@ -47,11 +56,12 @@ if (-not $up) {
 
 # ── Pages ────────────────────────────────────────────────────────────────
 $t = [Diagnostics.Stopwatch]::StartNew()
-$first = Http-Status "$url/"
+$first = Http-Status "$url/" $coldWait
 Check "/ answers 200 (first request, $([int]$t.Elapsed.TotalMilliseconds) ms)" ($first -eq 200) "(got $first)"
 foreach ($p in @("/site/", "/editor/", "/admin/user/login")) {
-    $s = Http-Status "$url$p"
-    Check "$p answers 200" ($s -eq 200) "(got $s)"
+    $t = [Diagnostics.Stopwatch]::StartNew()
+    $s = Http-Status "$url$p" $coldWait
+    Check "$p answers 200 ($([int]$t.Elapsed.TotalMilliseconds) ms)" ($s -eq 200) "(got $s)"
 }
 $body = Http-Body "$url/site/"
 Check "/site/ is an Exponential page" ($body -match '<html' -and $body -match '</html>') "($($body.Length) bytes)"
