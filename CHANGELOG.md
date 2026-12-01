@@ -65,6 +65,14 @@ edited down to what a reader actually needs.
 
 ---
 
+## v0.0.4.82 — a cached page keeps the charset its first answer carried
+
+2026-11-30
+
+### Fixed
+
+- **A cached answer of a script that set no Content-Type** went out as a bare `text/html`: the send path gives such an answer PHP's `default_mimetype` with `default_charset` (`text/html; charset=UTF-8`, as mod_php and PHP-FPM do), but the response cache filed the entry before that. The first visitor got the charset and every later one did not. A stored answer without a Content-Type now gets the same default when it is served, entries stored before the fix included; 204 and 304 keep none. Tests: `tests/unit-cache-hit-default-content-type.php`.
+
 ## v0.0.4.81 — a host without a front controller answers 404 for a missing URL
 
 2026-11-30
