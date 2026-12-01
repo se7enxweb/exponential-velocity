@@ -4784,6 +4784,42 @@ class Q_WebServer
 	}
 
 	/**
+	 * The path a PHP script is run by: the one the request names in the document root (the request's path, or
+	 * that directory's index file) when it is the same file as $scriptPath, which the static resolver has put
+	 * through realpath(); else $scriptPath. PHP-FPM sets SCRIPT_FILENAME from the request and changes into its
+	 * directory without resolving links, so a link to a front controller runs where the link is.
+	 *
+	 * @method namedScriptPath
+	 * @static
+	 * @param {array} $parsed
+	 * @param {string} $scriptPath
+	 * @return {string}
+	 */
+	static function namedScriptPath(array $parsed, $scriptPath)
+	{
+		$root = rtrim((string) self::$rootDir, '/\\');
+		$path = (string) ($parsed['path'] ?? '');
+		if ($root === '' or $path === '' or strpos($root, 'phar://') === 0 or strpos($path, "\0") !== false) {
+			return $scriptPath;
+		}
+		$real = @realpath($scriptPath);
+		if ($real === false) return $scriptPath;
+		$named = array();
+		$rel = ltrim(str_replace('/', DIRECTORY_SEPARATOR, $path), DIRECTORY_SEPARATOR);
+		if ($rel !== '' and substr($path, -1) !== '/') {
+			$named[] = $root . DIRECTORY_SEPARATOR . $rel;
+		} else {
+			foreach (self::indexFiles() as $idx) {
+				$named[] = $root . DIRECTORY_SEPARATOR . ($rel === '' ? '' : rtrim($rel, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR) . $idx;
+			}
+		}
+		foreach ($named as $n) {
+			if ($n !== $scriptPath and strpos($n, '..') === false and is_file($n) and @realpath($n) === $real) return $n;
+		}
+		return $scriptPath;
+	}
+
+	/**
 	 * Route a .php script to the worker pool or dispatch in-process.
 	 * @return {boolean} false (connection closes after response)
 	 */
@@ -4802,6 +4838,10 @@ class Q_WebServer
 				'text/html; charset=utf-8');
 			return false;
 		}
+		// The script by the name the request gave it, as PHP-FPM runs it: a link (httpdocs/index.php ->
+		// public/index.php) keeps its own path in SCRIPT_FILENAME and the worker runs in the link's directory,
+		// so a front controller requiring a path relative to it (vendor/autoload_runtime.php) finds it.
+		$scriptPath = self::namedScriptPath($parsed, $scriptPath);
 
 		// ── CGI carveout: check if this script should use php-cgi ──
 		// Scripts matching Q.webserver.cgi.patterns run via php-cgi subprocess
