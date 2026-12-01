@@ -65,6 +65,21 @@ edited down to what a reader actually needs.
 
 ---
 
+## v0.0.4.83 — host rules as Apache runs them: rules without [L], "- [L]", [T=], a DirectoryIndex per directory; a start without git
+
+2026-12-01
+
+### Added
+
+- **Host rules without [L]** (`Q.webserver.hosts.<host>.rewrite`): a per-directory rule that rewrites without `[L]` or `[END]` goes on to the rules after it, which see the new path, as Apache's do; the last such path is the round's rewrite. A site whose `.htaccess` has a catch-all to `index.php` before the rules of its other host names (basic.demo.ezpublish.one) is served as under Apache. Tests: `tests/host-rules.sh`.
+- **`[T=type]`** gives the file served that Content-Type, as Apache 2.4 does per directory (checked against httpd 2.4.63): on a `-` rule the file gets the type; after a rewrite the internal redirect drops it. The static file cache keys by the forced type, so the same file asked without the rule keeps its own.
+- **A DirectoryIndex per directory**, `"indexDirs": [{"dir": "sub/", "index": ["index.php"]}]`: the deepest directory's list, else the host's `index` (sub-sites in folders of a parent site's document root, portfolio.se7enx.com).
+
+### Fixed
+
+- **`RewriteRule <pattern> - [L]`** ends the rules with the path as asked: a file that is not there is 404, never the front controller (`RewriteRule ^robots\.txt - [L]` with no robots.txt was index.php's page here and 404 on Apache).
+- **A server start from a source checkout runs no git.** The build and release label were asked of `git rev-parse`, `git status` (a walk of the whole tree) and `git describe` at every start; on a node at load 30 that took minutes and an instance missed its readiness time. They are read from the checkout's `.git` files (`Q_WebServer_GitHead`), between releases from the CHANGELOG; `-dirty` only with `QBIX_BUILD_DIRTY=1`. Tests: `tests/unit-git-head.php`.
+
 ## v0.0.4.82 — a cached page keeps the charset its first answer carried
 
 2026-11-30
