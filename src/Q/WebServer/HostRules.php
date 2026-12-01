@@ -13,6 +13,7 @@
  *   "Q": { "webserver": { "hosts": { "example.com": {
  *     "root": "/var/www/example/httpdocs",
  *     "index": ["index.php", "index.html"],
+ *     "indexDirs": [ { "dir": "shop/", "index": ["index.html"] } ],
  *     "access": {
  *       "deny": [ { "dir": "attachments/" },
  *                 { "dir": "", "files": ".user.ini" },
@@ -31,7 +32,9 @@
  * Order, as in Apache: access first (any matching deny is 403; the deepest
  * auth block that covers the path asks for a user from its file), then the
  * rewrite rules of the deepest directory that has any, then the directory
- * index. A rewrite to another path is run through the rules again (at most
+ * index (the deepest "indexDirs" entry, else "index"). A rule without [L] goes on to the rules after it with
+ * the new path; "- [L]" serves the path as it is (no front controller); [T=type] types the file served when no
+ * internal rewrite follows. A rewrite to another path is run through the rules again (at most
  * ten times), as Apache does with per-directory rules. A user file that
  * cannot be read is never taken as "no password": the request gets 500.
  *
@@ -88,6 +91,8 @@ class Q_WebServer_HostRules
 	 */
 	static function apply(array &$parsed)
 	{
+		self::$asIs = false;
+		self::$forcedType = null;
 		$host = strtolower(preg_replace('/:\d+$/', '', (string) ($parsed['headers']['host'] ?? '')));
 		if ($host === '') return null;
 		$hc = Q_Config::get('Q', 'webserver', 'hosts', $host, null);
@@ -95,7 +100,7 @@ class Q_WebServer_HostRules
 		// What the client asked for, before any rule rewrites 'path': the response cache keys by it.
 		if (!isset($parsed['_askedPath'])) $parsed['_askedPath'] = (string) ($parsed['path'] ?? '/');
 		if (!is_array($hc) or (empty($hc['access']) and empty($hc['rewrite']) and empty($hc['index'])
-			and empty($hc['serverRewrite']))) return null;
+			and empty($hc['indexDirs']) and empty($hc['serverRewrite']))) return null;
 		$root = isset($hc['root']) ? rtrim((string) $hc['root'], '/') : '';
 		// What the client asked for (the URI), as Apache's per-directory rules see it; the server may have
 		// resolved a directory to its index in 'path' already.
@@ -120,6 +125,9 @@ class Q_WebServer_HostRules
 		for ($round = 0; $round < 10; $round++) {
 			// %{ENV:REDIRECT_STATUS}: empty on the request as asked, 200 after an internal rewrite (as Apache).
 			$parsed['_rewriteRound'] = $round;
+			// A [T=] type is the last round's: Apache's internal redirect is a new request without it (a rule's
+			// download path that the next round sends to index.php is index.php's answer, type and all).
+			self::$forcedType = null;
 			$r = self::rewrite($hc, $root, $rel, $parsed);
 			if (is_array($r) and isset($r['status'])) return $r;
 			if ($r === null) break;
@@ -130,11 +138,12 @@ class Q_WebServer_HostRules
 			$a = self::access($hc, $rel, $parsed);
 			if ($a !== null) return $a;
 		}
-		if (!empty($hc['index']) and $root !== '') {
+		$indexList = self::indexFor($hc, $rel);
+		if ($indexList !== array() and $root !== '') {
 			$dir = $root . '/' . $rel;
 			if ($rel === '' or substr($rel, -1) === '/' or is_dir($dir)) {
 				$found = false;
-				foreach ((array) $hc['index'] as $idx) {
+				foreach ($indexList as $idx) {
 					$idx = basename((string) $idx);
 					if ($idx !== '' and is_file(rtrim($dir, '/') . '/' . $idx)) {
 						$parsed['path'] = '/' . ($rel === '' ? '' : rtrim($rel, '/') . '/') . $idx;
@@ -299,6 +308,11 @@ class Q_WebServer_HostRules
 		$dir = trim((string) $set['dir'], '/');
 		$local = $dir === '' ? $rel : (string) substr($rel, strlen($dir) + 1);
 		$base = isset($set['base']) ? '/' . trim((string) $set['base'], '/') : '/' . $dir;
+		// A substitution without [L] (or [END]) goes on to the rules after it, which see the new path, as Apache's
+		// per-directory rules do (basic.demo.ezpublish.one: "RewriteRule !\.(ico|png|...)$ index.php" before the
+		// rules of other host names). The last such path is the rewrite when no later rule ends the round.
+		$asked = $rel;
+		$changed = null;
 		foreach ((array) ($set['rules'] ?? array()) as $rule) {
 			$flags = (array) ($rule['flags'] ?? array());
 			$re = '#' . str_replace('#', '\#', (string) $rule['pattern']) . '#' . (!empty($flags['NC']) ? 'i' : '');
@@ -310,6 +324,9 @@ class Q_WebServer_HostRules
 			$cm = array();
 			if (!self::conds((array) ($rule['conds'] ?? array()), $root, $rel, $parsed, $m, $cm)) continue;
 			self::setEnv($flags, $m, $cm, $parsed, $root, $rel);
+			// [T=type]: the file this request ends up serving goes out with that Content-Type (Apache's
+			// mod_rewrite forced type; site.basic.alpha.se7enx.com's ezfilemanager downloads).
+			if (isset($flags['T']) and is_string($flags['T']) and $flags['T'] !== '') self::$forcedType = $flags['T'];
 			$target = (string) ($rule['target'] ?? '-');
 			if (!empty($flags['F'])) return self::answer(403, 'Forbidden');
 			if (!empty($flags['G'])) return self::answer(410, 'Gone');
@@ -320,7 +337,12 @@ class Q_WebServer_HostRules
 				return self::answer((int) $flags['R'], self::reason((int) $flags['R']));
 			}
 			if ($target === '-') {
-				if (!empty($flags['L']) or !empty($flags['END'])) return null;
+				if (!empty($flags['L']) or !empty($flags['END'])) {
+					if ($changed !== null) return trim($changed, '/') === trim($asked, '/') ? null : $changed;
+					// Ended without a substitution: the path as asked, a missing file 404 (no front controller).
+					self::$asIs = true;
+					return null;
+				}
 				continue;
 			}
 			$sub = self::expand($target, $m, $cm, $parsed, $root, $rel);
@@ -343,9 +365,18 @@ class Q_WebServer_HostRules
 			}
 			$parsed['query'] = $q;
 			$newPath = ($sub !== '' and $sub[0] === '/') ? $sub : rtrim($base, '/') . '/' . $sub;
-			if (trim($newPath, '/') === trim($rel, '/')) return null;   // same path: nothing more to do
+			if (empty($flags['L']) and empty($flags['END'])) {
+				$next = self::relPath($newPath);
+				if ($next === null) return self::answer(400, 'Bad Request');
+				$changed = $newPath;
+				$rel = $next;
+				$local = $dir === '' ? $rel : (self::under($rel, $dir) ? (string) substr($rel, strlen($dir) + 1) : $rel);
+				continue;
+			}
+			if (trim($newPath, '/') === trim($asked, '/')) return null;   // same path: nothing more to do
 			return $newPath;
 		}
+		if ($changed !== null and trim($changed, '/') !== trim($asked, '/')) return $changed;
 		return null;
 	}
 
@@ -462,6 +493,42 @@ class Q_WebServer_HostRules
 
 	/** The current request's host entry (set by apply()), for its error documents. */
 	static $current = null;
+
+	/**
+	 * Set by apply() for the current request: a per-directory rule "RewriteRule <pattern> - [L]" ended the rules
+	 * without a substitution, so the path is served as it is, as Apache does: a file that is not there is 404,
+	 * never the front controller (edit.vincent.portfolio.se7enx.com: "RewriteRule ^robots\.txt - [L]" with no
+	 * robots.txt is 404 on Apache and was index.php here).
+	 */
+	static $asIs = false;
+
+	/** Set by apply() for the current request: the Content-Type a matching rule's [T=type] gives the file served. */
+	static $forcedType = null;
+
+	/** Marker for tools that write rules: per-directory rules without [L] go on to the rules after them. */
+	static function chainsRules()
+	{
+		return true;
+	}
+
+	/**
+	 * The index list of the deepest directory with its own DirectoryIndex ("indexDirs": [{"dir": "sub/",
+	 * "index": [...]}]), else the host's "index". A directory's .htaccess DirectoryIndex covers it and every
+	 * directory below, as in Apache (sub-sites in folders of a parent site's document root).
+	 */
+	static function indexFor(array $hc, $rel)
+	{
+		$best = null;
+		$len = -1;
+		foreach ((array) ($hc['indexDirs'] ?? array()) as $e) {
+			if (!is_array($e) or !isset($e['index'])) continue;
+			$dir = trim((string) ($e['dir'] ?? ''), '/');
+			if (!self::under(trim((string) $rel, '/'), $dir) or strlen($dir) <= $len) continue;
+			$best = (array) $e['index'];
+			$len = strlen($dir);
+		}
+		return $best !== null ? $best : (array) ($hc['index'] ?? array());
+	}
 
 	/**
 	 * An answer of the server's own: the host's error document for that status when it names one

@@ -11,7 +11,10 @@
 # file name (<Files>) and by FilesMatch; a missing user file is 500, never
 # open; RewriteRule [F], [G], an external redirect with $1 and QSA, an
 # internal rewrite to a front controller behind !-f/!-d conditions, a
-# condition on the user agent with [OR], DirectoryIndex; dot segments and
+# condition on the user agent with [OR], DirectoryIndex (also per directory,
+# indexDirs); rules without [L] that go on to the next with the new path, a
+# "- [L]" rule that serves the path as it is (404, no front controller), and
+# [T=] as Apache 2.4 applies it per directory; dot segments and
 # encoded dots cannot step past a deny. Exits non-zero on any failure.
 
 set -uo pipefail
@@ -36,7 +39,7 @@ code() {  # code <host> <path> [curl args]
 body() { local h=$1 p=$2; shift 2; curl -s --max-time 5 -H "Host: $h" "$@" "http://127.0.0.1:$PORT$p"; }
 
 R="$TMP/site"; mkdir -p "$R/admin" "$R/attachments" "$R/var/cache" "$R/docs" "$R/old" "$R/img"
-printf 'pic\n' > "$R/img/a.txt"
+printf 'pic\n' > "$R/img/a.txt"; printf 'forced\n' > "$R/img/forced.txt"
 mkdir -p "$R/onlyhtml"; printf 'the html index\n' > "$R/onlyhtml/index.html"
 printf '<?php echo "front ", $_SERVER["REQUEST_URI"] ?? "", "\\n";\n' > "$R/index.php"
 printf 'admin page\n' > "$R/admin/start.html"   # the host's index list names start.html (index.html alone is 403, as Apache)
@@ -78,6 +81,20 @@ cat > "$TMP/conf.json" <<JSON
   "list.test": { "root": "$R", "indexes": [ { "dir": "", "on": true }, { "dir": "old/", "on": false } ] },
   "listidx.test": { "root": "$R", "index": ["index.php"], "indexes": [ { "dir": "", "on": true } ] },
   "nofront.test": { "root": "$R", "index": ["index.php"], "frontController": false },
+  "idx.test": { "root": "$R", "index": ["index.php"],
+    "indexDirs": [ { "dir": "docs/", "index": ["start.html"] }, { "dir": "onlyhtml/", "index": ["index.html"] } ] },
+  "chain.test": { "root": "$R", "index": ["index.php"],
+    "rewrite": [ { "dir": "", "base": "/", "rules": [
+      { "pattern": "^robots\\\\.txt", "target": "-", "flags": { "L": true } },
+      { "pattern": "^dl/(.*)\$", "target": "img/\$1", "flags": { "T": "application/x-lost", "L": true } },
+      { "pattern": "^img/forced\\\\.txt\$", "target": "-", "flags": { "T": "application/oct-stream", "L": true } },
+      { "pattern": "^a/(.*)\$", "target": "b/\$1", "flags": {} },
+      { "pattern": "^b/(.*)\$", "target": "/plain.txt", "flags": { "L": true } },
+      { "pattern": "\\\\.(txt|html)\$", "negate": true, "target": "index.php", "flags": {},
+        "conds": [ { "test": "%{HTTP_HOST}", "pattern": "^chain\\\\.test\$" } ] },
+      { "pattern": "\\\\.(txt|html)\$", "negate": true, "target": "/plain.txt", "flags": { "L": true },
+        "conds": [ { "test": "%{HTTP_HOST}", "pattern": "^other\\\\.test\$" } ] }
+    ] } ] },
   "alias.test": "site.test",
   "dangling.test": "nowhere.test",
   "moved.test": { "root": "$TMP/empty", "serverRewrite": [
@@ -148,6 +165,25 @@ printf '%s' "$b" | grep -q 'index.html' && ! printf '%s' "$b" | grep -q 'the htm
 [ "$(code nofront.test /no/such/page)" = 404 ] && [ "$(body nofront.test /plain.txt)" = "plain" ] \
     && ok "frontController false: a URL that names no file is 404, as under Apache; files are served" || bad "nofront: $(code nofront.test /no/such/page)"
 [ "$(code list.test /no/such/page)" = 200 ] && ok "a host without that key keeps the implicit index.php front controller" || bad "front default: $(code list.test /no/such/page)"
+
+# Per-directory rules without [L] go on to the rules after them, which see the new path (Apache).
+b=$(body chain.test /some/page)
+[ "$b" = "front /some/page" ] && ok "a rewrite without [L] before rules of another host name: the front controller, as Apache" || bad "chain front: $b"
+[ "$(body chain.test /a/x)" = "plain" ] && ok "a rewrite without [L]: the next rule matches the new path" || bad "chain next: $(body chain.test /a/x)"
+# "RewriteRule ^robots\.txt - [L]" with no robots.txt: 404, never the front controller.
+[ "$(code chain.test /robots.txt)" = 404 ] && ok "a '- [L]' rule serves the path as it is: a missing file is 404" || bad "as-is: $(code chain.test /robots.txt)"
+[ "$(body chain.test /plain.txt)" = "plain" ] && ok "a file the chain leaves alone is served" || bad "chain plain"
+# [T=type], as Apache 2.4 does it per directory (checked against httpd 2.4.63): a "- [T=...]" rule gives the
+# file its type; on a rule that rewrites, the internal redirect is a new request and the type is lost.
+t=$(curl -s -D - -o /dev/null --max-time 5 -H 'Host: chain.test' "http://127.0.0.1:$PORT/img/forced.txt" | tr -d '\r' | grep -i '^content-type:')
+[ "$t" = "Content-Type: application/oct-stream" ] && [ "$(body chain.test /img/forced.txt)" = "forced" ] && ok "'- [T=application/oct-stream,L]': the file with the forced type" || bad "T flag: $t"
+t=$(curl -s -D - -o /dev/null --max-time 5 -H 'Host: chain.test' "http://127.0.0.1:$PORT/dl/a.txt" | tr -d '\r' | grep -i '^content-type:')
+case "$t" in *text/plain*) [ "$(body chain.test /dl/a.txt)" = "pic" ] && ok "[T=] on a rule that rewrites: the new path's own type (Apache's internal redirect drops it)";; *) bad "T kept over a rewrite: $t";; esac
+t=$(curl -s -D - -o /dev/null --max-time 5 -H 'Host: chain.test' "http://127.0.0.1:$PORT/img/a.txt" | tr -d '\r' | grep -i '^content-type:')
+case "$t" in *text/plain*) ok "a file served after a forced one has its own type (no cached header carried over)";; *) bad "T leaked: $t";; esac
+# A DirectoryIndex per directory (indexDirs): the deepest directory's list, else the host's.
+[ "$(body idx.test /docs/)" = "docs index" ] && [ "$(body idx.test /onlyhtml/)" = "the html index" ] && [ "$(body idx.test /)" = "front /" ] \
+    && ok "indexDirs: each directory its own DirectoryIndex, the host's list elsewhere" || bad "indexDirs: $(body idx.test /docs/) | $(body idx.test /onlyhtml/) | $(body idx.test /)"
 
 echo; echo "  passed: $PASS  failed: $FAIL"
 [ "$FAIL" -eq 0 ]

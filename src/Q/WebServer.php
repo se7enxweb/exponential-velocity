@@ -1777,6 +1777,11 @@ class Q_WebServer
 			and Q_WebServer_HostRules::$current['frontController'] === false) {
 			return null;
 		}
+		// A rule "RewriteRule <pattern> - [L]" ended the host's rules for this request: the path is served as it
+		// is, and a file that is not there is 404, as under Apache (never index.php).
+		if (self::configuredHost() and Q_WebServer_HostRules::$asIs) {
+			return null;
+		}
 		$routes = Q_Config::get('Q', 'webserver', 'frontControllers', array());
 		if (is_array($routes)) {
 			foreach ($routes as $pattern => $script) {
@@ -3854,7 +3859,7 @@ class Q_WebServer
 		clearstatcache(true, $fsPath);
 		$mtime = filemtime($fsPath);
 		$size = filesize($fsPath);
-		$ct = self::mimeType($ext);
+		$ct = self::servedType($ext);
 		$headers = array(
 			'Content-Type' => $ct,
 			'ETag' => '"' . dechex($mtime) . '-' . dechex($size) . '"',
@@ -5498,6 +5503,8 @@ WORKER;
 		$staticMeta = is_resource($client) ? @stream_get_meta_data($client) : array();
 		$hsts = Q_WebServer_ResponseHeaders::hstsFor($reqHeaders['host'] ?? '', !empty($staticMeta['crypto']));
 		if ($hsts !== null) $cacheKey .= '|' . $hsts;
+		// A type a host rule forced ([T=]) is part of what was built: the same file asked without the rule has its own.
+		if (class_exists('Q_WebServer_HostRules', false) and is_string(Q_WebServer_HostRules::$forcedType)) $cacheKey .= '|T:' . Q_WebServer_HostRules::$forcedType;
 
 		// ── Try response cache ──
 		if (isset(self::$fileCache[$cacheKey])) {
@@ -5569,7 +5576,7 @@ WORKER;
 			}
 		}
 
-		$contentType = self::mimeType($ext);
+		$contentType = self::servedType($ext);
 		$baseHeaders = "Content-Type: $contentType\r\n"
 			. "ETag: $etag\r\n"
 			. "Last-Modified: " . gmdate('D, d M Y H:i:s', $mtime) . " GMT\r\n"
@@ -6056,6 +6063,22 @@ WORKER;
 			}
 		}
 		return $memo[$file] = $out;
+	}
+
+	/**
+	 * The Content-Type a static file of the current request goes out with: the type a matching host rule forced
+	 * ([T=type], Q_WebServer_HostRules::$forcedType), else mimeType($ext).
+	 *
+	 * @method servedType
+	 * @static
+	 */
+	static function servedType($ext)
+	{
+		if (class_exists('Q_WebServer_HostRules', false) and is_string(Q_WebServer_HostRules::$forcedType)
+			and Q_WebServer_HostRules::$forcedType !== '') {
+			return Q_WebServer_HostRules::$forcedType;
+		}
+		return self::mimeType($ext);
 	}
 
 	/**
