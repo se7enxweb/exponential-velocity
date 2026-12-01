@@ -65,6 +65,14 @@ edited down to what a reader actually needs.
 
 ---
 
+## v0.0.4.80 — a front controller reached through a link runs where the link is
+
+2026-11-30
+
+### Fixed
+
+- **Scripts reached through a link**: a PHP route ran the `realpath()` of the asked file, so a front controller reached through a link (`httpdocs/index.php` -> `public/index.php`) got the target's `SCRIPT_FILENAME` and working directory. PHP-FPM keeps the path the request names and changes into its directory; a Symfony application on Plesk whose `public/index.php` requires `vendor/autoload_runtime.php` relative to the working directory works there and failed under Velocity. The script now runs by the path the request names (the request's path, or that directory's index file, when it is the same file), in that directory. Tests: `tests/symlinked-front-controller.sh`.
+
 ## v0.0.4.79 — a host's DirectoryIndex and its listings together
 
 2026-11-30
