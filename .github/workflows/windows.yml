@@ -27,6 +27,12 @@ on:
   pull_request:
   workflow_dispatch:
 
+# One group per branch, pull request or tag: a newer push cancels the run it supersedes. A release tag and a
+# scheduled run are never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'schedule' && !startsWith(github.ref, 'refs/tags/') }}
+
 jobs:
   x64:
     name: ${{ matrix.os }} PHP ${{ matrix.php }} x64

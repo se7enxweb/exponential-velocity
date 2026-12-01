@@ -46,14 +46,11 @@ permissions:
 env:
   IMAGE: ghcr.io/${{ github.repository }}
 
-# A newer push to the same branch supersedes a run still queued or running:
-# every push that touches the phar starts this matrix, and the runners are
-# shared, so older runs would otherwise hold the queue for commits already
-# replaced. Tags and pull requests each have their own ref, so a release run
-# is never cancelled by a branch push.
+# One group per branch, pull request or tag: a newer push cancels the run it supersedes. A release tag and a
+# scheduled run are never cancelled.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+  cancel-in-progress: ${{ github.event_name != 'schedule' && !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
   plan:

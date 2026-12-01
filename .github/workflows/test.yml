@@ -4,6 +4,12 @@ on:
   push:
   pull_request:
 
+# One group per branch, pull request or tag: a newer push cancels the run it supersedes. A release tag and a
+# scheduled run are never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'schedule' && !startsWith(github.ref, 'refs/tags/') }}
+
 jobs:
   # The phar is rebuilt first and the suites below test the rebuilt one, so a
   # push that changes the sources is tested with the phar that ends up on main

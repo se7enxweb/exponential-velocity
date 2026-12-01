@@ -33,6 +33,12 @@ on:
 permissions:
   contents: write
 
+# One group per branch, pull request or tag: a newer push cancels the run it supersedes. A release tag and a
+# scheduled run are never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'schedule' && !startsWith(github.ref, 'refs/tags/') }}
+
 jobs:
   # sbin/qbixserver.phar is committed and is what a Composer install runs, but
   # nothing rebuilds it -- three releases in a row shipped a phar older than
