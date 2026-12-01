@@ -65,6 +65,14 @@ edited down to what a reader actually needs.
 
 ---
 
+## v0.0.4.81 — a host without a front controller answers 404 for a missing URL
+
+2026-11-30
+
+### Added
+
+- **`"frontController": false` for a configured host**: a URL that names no file and that the host's rules send nowhere answers 404, as Apache does, instead of going to the document root's `index.php`. A tool that moves a site from Apache (vcc) sets it for a site that is no application with a front controller: a Doxygen tree with an `index.php` answered 200 for every missing page where Apache answers 404. Hosts without the key keep the front controller. Tests: `tests/host-rules.sh`.
+
 ## v0.0.4.80 — a front controller reached through a link runs where the link is
 
 2026-11-30
