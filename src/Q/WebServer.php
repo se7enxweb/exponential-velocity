@@ -1770,6 +1770,13 @@ class Q_WebServer
 	 */
 	static function frontController($path)
 	{
+		// A configured host that says "frontController": false has none: a URL that names no file and that its
+		// rewrite rules send nowhere answers 404, as under Apache (a site moved from Apache with vcc that is not an
+		// Exponential installation: api.exponential.earth's /no-such-page was 404 on Apache, 200 here).
+		if (self::configuredHost() and array_key_exists('frontController', (array) Q_WebServer_HostRules::$current)
+			and Q_WebServer_HostRules::$current['frontController'] === false) {
+			return null;
+		}
 		$routes = Q_Config::get('Q', 'webserver', 'frontControllers', array());
 		if (is_array($routes)) {
 			foreach ($routes as $pattern => $script) {

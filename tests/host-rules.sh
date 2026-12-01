@@ -77,6 +77,7 @@ cat > "$TMP/conf.json" <<JSON
   "empty.test": { "root": "$TMP/empty", "errorDocuments": { "403": "$TMP/e403.html" } },
   "list.test": { "root": "$R", "indexes": [ { "dir": "", "on": true }, { "dir": "old/", "on": false } ] },
   "listidx.test": { "root": "$R", "index": ["index.php"], "indexes": [ { "dir": "", "on": true } ] },
+  "nofront.test": { "root": "$R", "index": ["index.php"], "frontController": false },
   "alias.test": "site.test",
   "dangling.test": "nowhere.test",
   "moved.test": { "root": "$TMP/empty", "serverRewrite": [
@@ -143,6 +144,10 @@ b=$(body listidx.test /onlyhtml/)
 printf '%s' "$b" | grep -q 'index.html' && ! printf '%s' "$b" | grep -q 'the html index' && ok "its list names index.php only: a directory with only index.html is listed, not served that file" || bad "listidx onlyhtml: $(printf '%s' "$b" | head -c 80)"
 [ "$(body site.test /docs/)" = "docs index" ] && [ "$(code site.test /onlyhtml/)" = 403 ] && ok "without Indexes: the host's own index file is served, a directory with none of them is 403" || bad "site.test index: $(code site.test /onlyhtml/)"
 [ "$(code site.test /img/)" = 403 ] && ok "a configured host without indexes lists nothing, /img/ included (Apache without Indexes)" || bad "configured /img/: $(code site.test /img/)"
+# "frontController": false (a site moved from Apache that is not an Exponential installation): no implicit index.php.
+[ "$(code nofront.test /no/such/page)" = 404 ] && [ "$(body nofront.test /plain.txt)" = "plain" ] \
+    && ok "frontController false: a URL that names no file is 404, as under Apache; files are served" || bad "nofront: $(code nofront.test /no/such/page)"
+[ "$(code list.test /no/such/page)" = 200 ] && ok "a host without that key keeps the implicit index.php front controller" || bad "front default: $(code list.test /no/such/page)"
 
 echo; echo "  passed: $PASS  failed: $FAIL"
 [ "$FAIL" -eq 0 ]
