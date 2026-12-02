@@ -60,6 +60,20 @@ uopz mode needs PHP 8.4 or later (the `exit()` function) and a uopz build that
 supports it. The 7.1.1 release predates PHP 8.4's exit function; build from
 uopz master (14c8fc2, 2025-09-15 or later), which builds on PHP 8.4 and 8.5.
 
+### Callbacks only their own class may call
+
+`set_error_handler()`, `set_exception_handler()`,
+`register_shutdown_function()`, `spl_autoload_register()` and
+`spl_autoload_unregister()` take a callable, and the compat layer calls the
+native function (or keeps the callback) from `Q_WebServer_Compat`. A callable
+such as `[$this, 'privateMethod']` is valid only inside its own class, so from
+v0.0.4.88 such a callable is turned into a Closure of the same method first
+(`Q_WebServer_Compat::scopedCallable()`); public callables pass unchanged.
+v0.0.4.87 threw a TypeError there: Monolog's `StreamHandler` passes its
+private `customErrorHandler` on every log write, and a Symfony site in uopz
+mode answered every request with a redirect to its error page. Use v0.0.4.88
+or later for uopz mode.
+
 ## Server-side rules
 
 - **Build uopz per PHP version, privately.** One `.so` per PHP minor version,

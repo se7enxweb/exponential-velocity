@@ -65,6 +65,14 @@ edited down to what a reader actually needs.
 
 ---
 
+## v0.0.4.88 — private-method callbacks under the compat layer
+
+2026-12-02
+
+### Fixed
+
+- **A private or protected method handed to `set_error_handler()`, `set_exception_handler()`, `register_shutdown_function()`, `spl_autoload_register()` or `spl_autoload_unregister()` works under the compat layer.** The shims call the native function, or keep the callback to call later, from `Q_WebServer_Compat`, where a callable that only its own class may call threw a TypeError. Monolog's `StreamHandler` passes its private `customErrorHandler` whenever it writes a log line, so in v0.0.4.87's uopz mode a Symfony site answered every request with a redirect to its error page (`cannot access private method Monolog\Handler\StreamHandler::customErrorHandler()`), and files the wrapper transforms failed the same way. Such a callable is now turned into a Closure of the same method (`Q_WebServer_Compat::scopedCallable()`), in the shims and in the uopz hooks; public callables are passed on unchanged. Tests: `tests/unit-compat-uopz-mode.php` (private error handler, `Class::private` string, private autoloader registered and unregistered, private exception handler and shutdown function, in uopz mode and in the wrapper).
+
 ## v0.0.4.87 — an optional uopz compat mode, off by default
 
 2026-12-02
