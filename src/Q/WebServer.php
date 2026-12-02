@@ -23,6 +23,36 @@ class Q_WebServer
 	const HEAD_READ_LIMIT = 8388608;
 
 	/**
+	 * Print a line on the server's console (the journal under systemd).
+	 *
+	 * Never echo in the server process. Under the CLI SAPI the first byte
+	 * that reaches PHP's output layer outside a buffer marks the headers as
+	 * sent, for the rest of the process, and every worker forked from it
+	 * inherits the mark: session_set_save_handler(), session_cache_limiter()
+	 * and the like then refuse to run in every request ("headers already
+	 * sent from Q/WebServer.php"), and a Symfony site answers 500. The
+	 * STDOUT stream is not the output layer, so writing to it leaves that
+	 * state alone.
+	 *
+	 * @method console
+	 * @static
+	 * @param {string} $text
+	 */
+	static function console($text)
+	{
+		$text = (string) $text;
+		if (defined('STDOUT')) {
+			@fwrite(STDOUT, $text);
+			return;
+		}
+		$out = @fopen('php://stdout', 'w');
+		if ($out) {
+			@fwrite($out, $text);
+			@fclose($out);
+		}
+	}
+
+	/**
 	 * Write a string to a stream socket in full, looping over partial writes.
 	 *
 	 * PHP's fwrite() on a stream socket is NOT guaranteed to write the entire
@@ -335,7 +365,7 @@ class Q_WebServer
 				if (file_exists($autoloadPath)) {
 					require_once $autoloadPath;
 					$count = count(get_declared_classes());
-					echo "  Autoloader: " . basename($autoload) . "\n";
+					self::console("  Autoloader: " . basename($autoload) . "\n");
 					// This runs before the pool exists, so before the source
 					// transform is installed. With the transform on, whatever
 					// the file loads keeps its real exit and header() in every
@@ -348,7 +378,7 @@ class Q_WebServer
 							. " Use Q.webserver.warmup for a parent warm-up.\n");
 					}
 				} else {
-					echo "  Warning: autoload file not found: $autoloadPath\n";
+					self::console("  Warning: autoload file not found: $autoloadPath\n");
 				}
 			}
 			// Then load each named class (triggers the autoloader)
@@ -359,12 +389,12 @@ class Q_WebServer
 					if (!class_exists($class, true) && !interface_exists($class, true)
 						&& !trait_exists($class, true)
 					) {
-						echo "  Warning: could not preload $class\n";
+						self::console("  Warning: could not preload $class\n");
 					} else {
 						$loaded++;
 					}
 				}
-				echo "  Preloaded: $loaded classes\n";
+				self::console("  Preloaded: $loaded classes\n");
 			}
 		}
 	}
@@ -517,7 +547,7 @@ class Q_WebServer
 		self::$acceptWatcher = Q_Evented::onReadable(
 			self::$socket, array(__CLASS__, 'onAccept')
 		);
-		echo "[HTTP] Listening on http://{$host}:{$port}\n";
+		self::console("[HTTP] Listening on http://{$host}:{$port}\n");
 
 		// UDS listener — in addition to TCP, for the proxy hop
 		if ($socketPath) {
@@ -547,7 +577,7 @@ class Q_WebServer
 			$mode = Q_Config::get('Q', 'webserver', 'socketMode', '0660');
 			@chmod($socketPath, intval($mode, 8));
 			self::$udsPath = $socketPath;
-			echo "[HTTP] Listening on unix:{$socketPath}\n";
+			self::console("[HTTP] Listening on unix:{$socketPath}\n");
 		}
 
 		// ── Auto-TLS: provision certificates for configured domains ──
@@ -607,14 +637,14 @@ class Q_WebServer
 			fwrite(STDERR, "Error: " . $runAs['error'] . "; not starting (workers never run as root by accident)\n");
 			exit(1);
 		}
-		echo '  Workers as: ' . Q_WebServer_RunAs::describe() . "\n";
+		self::console('  Workers as: ' . Q_WebServer_RunAs::describe() . "\n");
 		if ($runAs['warning']) fwrite(STDERR, '  Warning: ' . $runAs['warning'] . "\n");
 		$poolMode = $workers > 0 ? Q_WebServer_Pool::mode() : null;
 		if ($runAs['switch'] and $poolMode === null) {
 			fwrite(STDERR, "  Warning: no worker pool here, so PHP runs in the server process, as root\n");
 		}
 		foreach (Q_WebServer_RunAs::prepare() as $dir => $n) {
-			if ($n > 0) echo "  Handed to {$runAs['user']}: $dir ($n entries were root's)\n";
+			if ($n > 0) self::console("  Handed to {$runAs['user']}: $dir ($n entries were root's)\n");
 		}
 
 		// The server itself gives up root too (--drop-master): the ports are
@@ -634,7 +664,7 @@ class Q_WebServer
 				fwrite(STDERR, "Error: --drop-master: $err; not starting\n");
 				exit(1);
 			}
-			echo "  Server as: {$runAs['user']}:{$runAs['group']} (root given up after binding)\n";
+			self::console("  Server as: {$runAs['user']}:{$runAs['group']} (root given up after binding)\n");
 		}
 
 		// Forked workers where pcntl exists; workers started as processes of
@@ -642,7 +672,7 @@ class Q_WebServer
 		// Q.webserver.poolMode says "portable" (Q_WebServer_Pool::mode()).
 		if ($poolMode === 'portable') {
 			if (!class_exists('Q_WebServer_PortablePool', false)) require_once __DIR__ . '/WebServer/PortablePool.php';
-			echo "  Pool: portable ($workers workers started with proc_open)\n";
+			self::console("  Pool: portable ($workers workers started with proc_open)\n");
 			self::$pool = new Q_WebServer_PortablePool($workers);
 		} elseif ($poolMode === 'fork') {
 			self::$pool = new Q_WebServer_Pool($workers);
@@ -705,8 +735,8 @@ class Q_WebServer
 			foreach ((array) ($p['hosts'] ?? array()) as $h) {
 				self::$poolHosts[strtolower(preg_replace('/:\d+$/', '', (string) $h))] = $name;
 			}
-			echo "  Pool $name: " . self::$pools[$name]->targetSize . " workers as {$plan['user']}:{$plan['group']}"
-				. (empty($p['hosts']) ? '' : ' for ' . implode(', ', (array) $p['hosts'])) . "\n";
+			self::console("  Pool $name: " . self::$pools[$name]->targetSize . " workers as {$plan['user']}:{$plan['group']}"
+				. (empty($p['hosts']) ? '' : ' for ' . implode(', ', (array) $p['hosts'])) . "\n");
 		}
 		foreach ($byHost as $h => $name) {
 			if (!isset(self::$pools[$name])) $fail("Q.webserver.hosts.$h names the pool \"$name\", which is not in Q.webserver.pools");
@@ -843,7 +873,7 @@ class Q_WebServer
 			$tlsContext
 		);
 		if (!self::$tlsSocket) {
-			echo "[HTTPS] Could not bind to {$host}:{$port} — $errstr\n";
+			self::console("[HTTPS] Could not bind to {$host}:{$port} — $errstr\n");
 			return;
 		}
 		stream_set_blocking(self::$tlsSocket, false);
@@ -852,7 +882,7 @@ class Q_WebServer
 			self::$tlsSocket,
 			function ($sock) { Q_WebServer::onAcceptTls($sock); }
 		);
-		echo "[HTTPS] Listening on https://{$host}:{$port}\n";
+		self::console("[HTTPS] Listening on https://{$host}:{$port}\n");
 	}
 
 	/**
@@ -2270,7 +2300,7 @@ class Q_WebServer
 	static function onControlRequest($what)
 	{
 		if ($what === 'stop') {
-			echo "\n  Graceful shutdown (stop requested)...\n";
+			self::console("\n  Graceful shutdown (stop requested)...\n");
 			$limit = self::armShutdownDeadline();
 			self::stop(self::drainTimeout($limit));
 			Q_Evented::stop();
@@ -2278,7 +2308,7 @@ class Q_WebServer
 		}
 		if ($what !== 'reload') return;
 		if (function_exists('pcntl_exec')) {
-			echo "\n  Reloading (requested)...\n";
+			self::console("\n  Reloading (requested)...\n");
 			self::stop();
 			Q_Evented::stop();
 			pcntl_exec(PHP_BINARY, $_SERVER['argv'] ?? array());
@@ -2286,8 +2316,8 @@ class Q_WebServer
 		}
 		if (self::$pool) {
 			$r = self::$pool->recycleAll();
-			echo sprintf("\n  Reload: workers replaced (%d now, %d after their request)\n",
-				$r['immediate'], $r['pending']);
+			self::console(sprintf("\n  Reload: workers replaced (%d now, %d after their request)\n",
+				$r['immediate'], $r['pending']));
 		}
 	}
 
@@ -2312,21 +2342,21 @@ class Q_WebServer
 			// And it has to end within a bound. armShutdownDeadline() makes
 			// sure of that whatever stop() runs into.
 			Q_Evented::onSignal(SIGINT, function () {
-				echo "\n  Graceful shutdown (SIGINT)...\n";
+				self::console("\n  Graceful shutdown (SIGINT)...\n");
 				$limit = self::armShutdownDeadline();
 				self::stop(self::drainTimeout($limit));
 				Q_Evented::stop();
 				exit(0);
 			});
 			Q_Evented::onSignal(SIGTERM, function () {
-				echo "\n  Graceful shutdown (SIGTERM)...\n";
+				self::console("\n  Graceful shutdown (SIGTERM)...\n");
 				$limit = self::armShutdownDeadline();
 				self::stop(self::drainTimeout($limit));
 				Q_Evented::stop();
 				exit(0);
 			});
 			Q_Evented::onSignal(SIGHUP, function () {
-				echo "\n  Reloading (SIGHUP)...\n";
+				self::console("\n  Reloading (SIGHUP)...\n");
 				self::stop();
 				Q_Evented::stop();
 				// Re-exec with same arguments
@@ -2370,7 +2400,7 @@ class Q_WebServer
 			// are in their own process group and ignore both; the server ends
 			// them through their sockets (Q_WebServer_PortablePool::shutdown()).
 			Q_WebServer_Process::onConsoleInterrupt(function ($event) {
-				echo "\n  Graceful shutdown (console interrupt)...\n";
+				self::console("\n  Graceful shutdown (console interrupt)...\n");
 				self::stop(self::drainTimeout(0));
 				Q_Evented::stop();
 				exit(0);
