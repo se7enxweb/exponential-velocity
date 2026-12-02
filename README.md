@@ -16,7 +16,7 @@ environment variables and the `/etc/qbix` tree keep the engine's names, so
 existing scripts and installations keep working. Velocity's own settings tree,
 `/etc/vc`, is an overlay on top of `/etc/qbix` ([Configuration Layout](docs/layout.md)).
 
-**Current version: v0.0.4.86** (see the [Changelog](CHANGELOG.md); binaries and
+**Current version: v0.0.4.87** (see the [Changelog](CHANGELOG.md); binaries and
 packages are attached to each [GitHub release](https://github.com/se7enxweb/exponential-velocity/releases)).
 
 - **Install it however you like.** Static binaries for Linux (x86-64, ARM64),
@@ -169,6 +169,7 @@ You can also package your entire app — code, assets, SQLite database — into 
 | 🕸️ | [Mesh](docs/Mesh.md) and [iOS & Android](docs/mobile.md) | The experimental peer-to-peer mesh (off by default) and Velocity inside a phone app |
 | ⚙️ | [uwebserver](docs/uwebserver.md) | The small C server for static files and benchmark baselines |
 | 🧩 | [Compatibility](docs/compatibility.md) | SAPI emulation, 53 shimmed functions, class ownership, tests |
+| 🧩 | [Compat mode uopz](docs/compat-uopz.md) | Optional: the shims through uopz instead of the file wrapper; build, enable, verify, roll back |
 | 📈 | [Benchmarks](docs/BENCHMARKS.md) | Full methodology and numbers |
 | 🔄 | [State Reset](docs/reset.md) | What gets restored between requests |
 | 🔀 | [Migrate from nginx](docs/migrate-nginx.md) | Server blocks, try_files, proxy_pass, gzip |
@@ -384,6 +385,18 @@ Each preset sets framework-appropriate defaults: the front controller path, uplo
 ### What gets shimmed
 
 The server intercepts 53 PHP functions (`header()`, `session_start()`, `setcookie()`, `ini_set()`, `file_exists()`, `exec()`, etc.) via source transformation at include time. Your code calls `header()` and it works — the server captures it. Between requests, all static properties are restored from a snapshot (about 0.5 ms for a small application, 4–5 ms for a CMS). See [reset.md](docs/reset.md) for the full list and [Compatibility](docs/compatibility.md#remembered-file-facts) for what the file functions remember.
+
+### Optional: compat mode uopz
+
+With the [uopz](https://github.com/krakjoe/uopz) extension loaded on the
+server's own command line (`php -d extension=/opt/exponential-velocity-uopz/8.5/uopz.so -d uopz.exit=0 ...`)
+and `Q.compat.mode` set to `uopz` (or `--compat-mode=uopz`, or
+`VELOCITY_COMPAT_MODE=uopz`), the same functions, `exit` and `die` included,
+are replaced in place instead of through the file wrapper and the source
+transform, so includes, stats and opcache run natively. It is off by default,
+needs PHP 8.4 or later, and falls back to the wrapper with a warning when the
+extension is missing. Never load uopz in `php.d`: it would change `exit()` for
+every site in PHP-FPM. See [docs/compat-uopz.md](docs/compat-uopz.md).
 
 ### What to watch for
 
