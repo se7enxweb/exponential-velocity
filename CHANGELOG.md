@@ -65,6 +65,14 @@ edited down to what a reader actually needs.
 
 ---
 
+## v0.0.4.86 — every static binary built again
+
+2026-12-01
+
+### Fixed
+
+- **v0.0.4.85 lacks two static binaries**: `php-linux-aarch64-php8.4-standard` (the runner's package index was half-synced and `apt-get update` failed) and the macOS arm64 PHP 8.4 full build (static-php-cli clones libaom from aom's main branch, which no longer compiles). The server itself is unchanged; this release carries the full set. The builds take libaom from its v3.15.3 tag (`--custom-git`, `packaging/ci/release-matrix.php`) and try `apt-get update` three times.
+
 ## v0.0.4.85 — a password file readable through an access list
 
 2026-12-01
