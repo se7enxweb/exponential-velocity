@@ -93,6 +93,11 @@ SHA256SUMS                                           checksums of every file abo
 ```
 
 Platforms are `linux-x86_64`, `linux-aarch64`, `macos-arm64` and `windows-x64`.
+`macos-arm64` builds fewer of them: `standard` on every PHP version, `mini` and
+`lite` on the newest PHP, no `full`. GitHub's macOS arm64 runners are scarce,
+and with all 16 macOS builds queued most were cancelled unstarted ("not acquired
+by Runner ... capacity constraints"); the source kit still carries a recipe for
+every macOS build (`packaging/ci/release-matrix.php`).
 The names earlier releases used -- `qbixserver-linux-x86_64`,
 `qbixserver-windows-x64.exe` and so on -- are still published, as copies of the
 `standard` variant on PHP 8.3, so links to `releases/latest/download/<name>`

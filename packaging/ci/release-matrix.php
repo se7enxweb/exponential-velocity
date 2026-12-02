@@ -61,6 +61,24 @@ $pinnedGitSources = array(
 	'libaom' => 'v3.15.3:https://aomedia.googlesource.com/aom',
 );
 
+// Platforms whose hosted runners are scarce build fewer binaries. GitHub's
+// macOS arm64 runners were not acquired for most of the 16 macOS jobs of
+// v0.0.4.82, .83, .86 and .87 ("The job was not acquired by Runner of type
+// hosted even after multiple attempts ... capacity constraints"): they sat
+// queued for about two hours and were cancelled, and the release lost every
+// macOS binary. macOS builds standard on every PHP version (PHP 8.3 standard
+// also gives the release its legacy qbixserver-macos-arm64 name) and mini and
+// lite on the newest PHP only; full, the heaviest and best effort, not at all.
+// Six jobs instead of 16, so the runners it gets go to the binaries people
+// run. Not applied when a PHP version or variant is named on the command line
+// (a manual run builds what it names) or with QBIX_MATRIX_ALL=1 (the source
+// kit, whose recipes cover every build).
+$platformLimits = array(
+	'macos-arm64' => array('standard' => 'all', 'mini' => 'newest', 'lite' => 'newest'),
+);
+$limitsApply = getenv('QBIX_MATRIX_ALL') !== '1'
+	&& trim((string) ($argv[2] ?? '')) === '' && trim((string) ($argv[3] ?? '')) === '';
+
 function pick($arg, array $all, $what)
 {
 	$arg = trim((string) $arg);
@@ -85,8 +103,17 @@ $binaryVariants = array_values(array_filter(baseline_variants(), function ($v) {
 
 $include = array();
 foreach (pick($argv[1] ?? '', $platforms, 'platform') as $p) {
-	foreach (pick($argv[2] ?? '', baseline_php_versions(), 'PHP version') as $php) {
-		foreach (pick($argv[3] ?? '', $binaryVariants, 'variant') as $v) {
+	$phps = pick($argv[2] ?? '', baseline_php_versions(), 'PHP version');
+	$variants = pick($argv[3] ?? '', $binaryVariants, 'variant');
+	$newest = $phps;
+	usort($newest, 'version_compare');
+	$newest = end($newest);
+	foreach ($phps as $php) {
+		foreach ($variants as $v) {
+			if ($limitsApply && isset($platformLimits[$p])) {
+				$rule = $platformLimits[$p][$v] ?? 'none';
+				if ($rule === 'none' || ($rule === 'newest' && $php !== $newest)) continue;
+			}
 			list($runner, $spcOs, $spcArch, $experimental) = $runners[$p];
 			$r = baseline_resolve($v, $p, $php);
 			if (!$r['spc']) {

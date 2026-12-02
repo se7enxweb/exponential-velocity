@@ -23,7 +23,7 @@ mkdir -p "$work/$name"
 git archive --format=tar HEAD | tar -x -C "$work/$name"
 
 # One recipe per build the release matrix would run.
-php packaging/ci/release-matrix.php '' '' '' 2>/dev/null \
+QBIX_MATRIX_ALL=1 php packaging/ci/release-matrix.php '' '' '' 2>/dev/null \
   | sed -n 's/^matrix=//p' > "$work/matrix.json"
 php packaging/ci/write-recipes.php "$work/matrix.json" "$work/$name/recipes"
 
