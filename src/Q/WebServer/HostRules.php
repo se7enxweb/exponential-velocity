@@ -232,12 +232,19 @@ class Q_WebServer_HostRules
 	/** user => hash, or null when the file cannot be read. */
 	static function users($file)
 	{
-		if ($file === '' or !is_readable($file)) return null;
+		// Read, not asked with is_readable(): under the compat file wrapper PHP
+		// answers is_readable() from the mode bits of the wrapper's stat, so a
+		// file the server may read through its access list or a further group
+		// (setfacl u:nag:r /etc/nagios/passwd, root:apache 0640) was taken for
+		// unreadable and every request with a password answered 500.
+		if ($file === '') return null;
 		clearstatcache(true, $file);
 		$mt = @filemtime($file);
 		if (isset(self::$userFiles[$file]) and self::$userFiles[$file][0] === $mt) return self::$userFiles[$file][1];
+		$text = @file_get_contents($file);
+		if ($text === false) return null;
 		$users = array();
-		foreach (preg_split('/\r?\n/', (string) @file_get_contents($file)) as $line) {
+		foreach (preg_split('/\r?\n/', $text) as $line) {
 			$line = trim($line);
 			if ($line === '' or $line[0] === '#' or strpos($line, ':') === false) continue;
 			list($u, $hash) = explode(':', $line, 2);
