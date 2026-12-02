@@ -6444,7 +6444,13 @@ WORKER;
 				// Standalone mode — execute PHP script directly
 				$scriptPath = $parsed['_scriptPath'] ?? $_SERVER['SCRIPT_FILENAME'];
 				if (is_file($scriptPath)) {
-					include $scriptPath;
+					// uopz compat mode: the hooks act only while the script runs.
+					if (class_exists('Q_WebServer_Compat', false)) Q_WebServer_Compat::enter();
+					try {
+						include $scriptPath;
+					} finally {
+						if (class_exists('Q_WebServer_Compat', false)) Q_WebServer_Compat::leave();
+					}
 				} else {
 					$status = 404;
 					echo 'Not Found';

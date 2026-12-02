@@ -325,6 +325,177 @@ class Q_WebServer_Compat
 	/** @var bool Whether compat mode is active */
 	private static $enabled = false;
 
+	// ── uopz mode (optional, off by default) ──────────────
+	//
+	// Instead of the file wrapper and the source transform, the built-in
+	// functions themselves are replaced at run time with the uopz extension.
+	// See docs/compat-uopz.md.
+
+	/**
+	 * Entries of $replacements that exist only because of the file wrapper:
+	 * they answer stat and access questions, forget the wrapper's stat memory
+	 * or read wrapper streams in full. Without the wrapper the native function
+	 * is already right, so uopz mode leaves them native.
+	 * @var array
+	 */
+	private static $wrapperOnly = array(
+		'file_exists', 'is_dir', 'is_file', 'filemtime', 'filesize',
+		'is_writable', 'is_writeable', 'is_readable', 'is_executable',
+		'clearstatcache', 'exec', 'system', 'passthru', 'shell_exec',
+		'proc_close', 'pclose', 'fread',
+	);
+
+	/** @var string|null The compat mode in use: 'wrapper' or 'uopz' (null before init) */
+	private static $mode = null;
+
+	/** @var bool Whether the uopz hooks are installed in this process */
+	private static $uopzInstalled = false;
+
+	/**
+	 * Whether the hooks act. Only while application code runs: the script, the
+	 * warm-up, its shutdown functions and its exception handler. Outside that
+	 * every hook calls the native function, so the server's own code is never
+	 * shimmed and its exit really ends a process.
+	 * @var bool
+	 * Public only because uopz runs a hook closure without class scope.
+	 */
+	public static $uopzLive = false;
+
+	/** @var bool Whether the "uopz requested but not loaded" warning was written */
+	private static $uopzWarned = false;
+
+	/**
+	 * The compat mode asked for: Q.compat.mode, else VELOCITY_COMPAT_MODE,
+	 * else 'wrapper'. --compat-mode on the server sets Q.compat.mode.
+	 *
+	 * @method requestedMode
+	 * @static
+	 * @return {string} 'wrapper' or 'uopz'
+	 */
+	static function requestedMode()
+	{
+		$env = getenv('VELOCITY_COMPAT_MODE');
+		$wanted = Q_Config::get('Q', 'compat', 'mode', ($env !== false and $env !== '') ? $env : 'wrapper');
+		$wanted = strtolower(trim((string) $wanted));
+		return $wanted === 'uopz' ? 'uopz' : 'wrapper';
+	}
+
+	/**
+	 * The compat mode in effect: 'uopz' only when it was asked for and the
+	 * extension is loaded with uopz_set_return(); otherwise 'wrapper'.
+	 *
+	 * @method mode
+	 * @static
+	 * @return {string}
+	 */
+	static function mode()
+	{
+		if (self::$mode !== null) return self::$mode;
+		if (self::requestedMode() !== 'uopz') return 'wrapper';
+		if (extension_loaded('uopz') and function_exists('uopz_set_return')) return 'uopz';
+		if (!self::$uopzWarned) {
+			self::$uopzWarned = true;
+			fwrite(STDERR, "  compat: mode uopz was requested but the uopz extension is not loaded"
+				. " (start PHP with -d extension=/path/to/uopz.so -d uopz.exit=0);"
+				. " falling back to the file wrapper and the source transform\n");
+		}
+		return 'wrapper';
+	}
+
+	/**
+	 * The functions uopz mode replaces, name => shim.
+	 *
+	 * @method uopzTable
+	 * @static
+	 * @return {array}
+	 */
+	static function uopzTable()
+	{
+		return array_diff_key(self::$replacements, array_flip(self::$wrapperOnly));
+	}
+
+	/**
+	 * Install the uopz hooks, once per process.
+	 *
+	 * Each hook calls the shim while application code runs and the native
+	 * function otherwise. uopz marks a hook busy while its closure runs, so a
+	 * shim that calls the function it replaces (\set_error_handler() inside
+	 * _set_error_handler()) reaches the real one, not itself.
+	 *
+	 * exit is a function since PHP 8.4, so it is hooked like the rest: inside
+	 * application code it throws Q_WebServer_ExitSignal, which ends the request
+	 * with what it printed; outside it, it ends the process. uopz.exit=0 (the
+	 * extension's default) makes exit a no-op, so exit is re-allowed here for
+	 * the server's own code.
+	 *
+	 * @method installUopz
+	 * @static
+	 * @return {boolean}
+	 */
+	private static function installUopz()
+	{
+		if (self::$uopzInstalled) return true;
+		if (function_exists('uopz_allow_exit')) {
+			uopz_allow_exit(true);
+		}
+		$ok = true;
+		foreach (self::uopzTable() as $name => $to) {
+			if (!function_exists($name)) continue;
+			if ($name === 'headers_sent') {
+				$hook = static function (&$file = null, &$line = null) use ($to) {
+					if (!\Q_WebServer_Compat::$uopzLive) return \headers_sent($file, $line);
+					return \Q_WebServer_Compat::_headers_sent($file, $line);
+				};
+			} else {
+				$hook = static function (...$args) use ($name, $to) {
+					if (!\Q_WebServer_Compat::$uopzLive) return $name(...$args);
+					return $to(...$args);
+				};
+			}
+			$ok = uopz_set_return($name, $hook, true) && $ok;
+		}
+		$ok = uopz_set_return('exit', static function ($status = 0) {
+			if (!\Q_WebServer_Compat::$uopzLive) {
+				exit($status);
+			}
+			\Q_WebServer_Compat::_exit($status);
+		}, true) && $ok;
+		self::$uopzInstalled = true;
+		return $ok;
+	}
+
+	/**
+	 * Application code starts: the uopz hooks act. No-op in wrapper mode.
+	 * @method enter
+	 * @static
+	 */
+	static function enter()
+	{
+		if (self::$uopzInstalled) self::$uopzLive = true;
+	}
+
+	/**
+	 * Application code has ended: the uopz hooks pass to the native
+	 * functions again. No-op in wrapper mode.
+	 * @method leave
+	 * @static
+	 */
+	static function leave()
+	{
+		self::$uopzLive = false;
+	}
+
+	/**
+	 * Whether the file:// wrapper is registered by this layer.
+	 * @method wrapperInstalled
+	 * @static
+	 * @return {boolean}
+	 */
+	static function wrapperInstalled()
+	{
+		return class_exists('Q_WebServer_CompatFileWrapper', false) and Q_WebServer_CompatFileWrapper::$installed;
+	}
+
 	/** @var array Uploaded file paths (for move_uploaded_file validation) */
 	static $uploadedFiles = array();
 
@@ -467,6 +638,23 @@ class Q_WebServer_Compat
 			self::$bootIniCaptured = true;
 		}
 
+		// uopz loaded with uopz.exit=0 turns every exit into a no-op, the
+		// server's own included. Whatever the mode, exit must end a process
+		// outside application code; uopz mode routes it (installUopz()).
+		if (function_exists('uopz_allow_exit')) {
+			uopz_allow_exit(true);
+		}
+
+		// uopz mode: the built-in functions are replaced in place, so no
+		// wrapper is registered and no source is transformed.
+		if (self::$mode === null) {
+			self::$mode = self::mode();
+		}
+		if (self::$mode === 'uopz') {
+			self::installUopz();
+			return;
+		}
+
 		// Register custom include wrapper
 		stream_wrapper_unregister('file');
 		stream_wrapper_register('file', 'Q_WebServer_CompatFileWrapper');
@@ -508,6 +696,10 @@ class Q_WebServer_Compat
 		if (!self::$enabled) return;
 
 		// ── Fire registered shutdown functions (in registration order) ──
+		// They are application code: in uopz mode the hooks act while they
+		// run (an exit in one ends that callback, as the shim's throw does),
+		// and pass to the native functions again for the clean-up below.
+		self::enter();
 		foreach (self::$shutdownCallbacks as $entry) {
 			try {
 				call_user_func_array($entry[0], $entry[1]);
@@ -515,6 +707,7 @@ class Q_WebServer_Compat
 				// Shutdown callbacks must not kill the worker
 			}
 		}
+		self::leave();
 		self::$shutdownCallbacks = array();
 
 		// Close any open session
@@ -577,6 +770,7 @@ class Q_WebServer_Compat
 	static function endWarmup()
 	{
 		$done = array('shutdown' => count(self::$shutdownCallbacks), 'headers' => 0, 'session' => false);
+		self::leave();
 		if (!self::$enabled) return $done;
 		self::$shutdownCallbacks = array();
 

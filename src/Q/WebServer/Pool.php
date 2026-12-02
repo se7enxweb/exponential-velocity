@@ -781,7 +781,13 @@ class Q_WebServer_Pool
 				Q_WebServer_WarmupGuard::capture();
 			}
 			try {
-				$__run($warmup);
+				// The warm-up is application code: in uopz mode the hooks act.
+				if (class_exists('Q_WebServer_Compat', false)) Q_WebServer_Compat::enter();
+				try {
+					$__run($warmup);
+				} finally {
+					if (class_exists('Q_WebServer_Compat', false)) Q_WebServer_Compat::leave();
+				}
 				// The warm-up is a request as far as the file wrapper is
 				// concerned: it remembered the stat of every file it included,
 				// and those memos are good for that request only. Nothing ended
@@ -1766,6 +1772,9 @@ class Q_WebServer_Pool
 		// The script runs in this function's scope, so whatever it names $e is
 		// in scope here too; the failure is kept under a name of our own.
 		$__qPoolFailure = null;
+		// uopz compat mode: the hooks act from here to the end of the script
+		// (no-op in wrapper mode). See Q_WebServer_Compat::enter().
+		if (class_exists('Q_WebServer_Compat', false)) Q_WebServer_Compat::enter();
 		try {
 			include($req['scriptFilename']);
 			// Collect headers from native header() (works in fpm, no-op in CLI)
@@ -1851,6 +1860,7 @@ class Q_WebServer_Pool
 			}
 			$__qPoolFailure = $e;
 		}
+		if (class_exists('Q_WebServer_Compat', false)) Q_WebServer_Compat::leave();
 		if ($__qPoolFailure !== null and self::$streamStarted) {
 			// The status line and part of the body are already with the
 			// client, so an error page can neither replace them nor follow
@@ -1870,6 +1880,7 @@ class Q_WebServer_Pool
 				$handler = set_exception_handler(null);
 				set_exception_handler($handler);
 				if (is_callable($handler)) {
+					if (class_exists('Q_WebServer_Compat', false)) Q_WebServer_Compat::enter();
 					try {
 						call_user_func($handler, $e);
 						$handled = true;
@@ -1879,6 +1890,7 @@ class Q_WebServer_Pool
 						Q_WebServer_Capture::discard();
 						Q_WebServer_ErrorReport::log($inner, 'worker ' . getmypid() . ' (exception handler)');
 					}
+					if (class_exists('Q_WebServer_Compat', false)) Q_WebServer_Compat::leave();
 				}
 			}
 			if ($handled) {

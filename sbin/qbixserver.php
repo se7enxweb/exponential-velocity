@@ -192,6 +192,7 @@ $opts = array(
 	'allow-root-workers' => false, // --allow-root-workers : permit --user=root
 	'drop-master' => false, // --drop-master : the server itself gives up root after binding its ports
 	'pool-mode' => null, // --pool-mode=fork|portable|auto : how workers are started (Q.webserver.poolMode)
+	'compat-mode' => null, // --compat-mode=wrapper|uopz : how header(), exit and their kin are made to work (Q.compat.mode)
 );
 
 
@@ -230,7 +231,7 @@ if (!function_exists('qbix_normalize_argv')) {
 $argv = qbix_normalize_argv($argv,
 	array('root', 'project-root', 'app', 'host', 'port', 'https-port', 'socket', 'socket-mode', 'workers', 'config',
 		'preset', 'sign', 'verify', 'key', 'key-id', 'generate-key', 'policy', 'pid', 'pack', 'output',
-		'keep-globals', 'conf-dir', 'distribution', 'deploy', 'signer', 'm', 'user', 'group', 'pool-mode'),
+		'keep-globals', 'conf-dir', 'distribution', 'deploy', 'signer', 'm', 'user', 'group', 'pool-mode', 'compat-mode'),
 	array('help', 'version', 'stop', 'reload', 'debug', 'quiet', 'verbose', 'hotreload', 'layout', 'gui', 'open', 'watchdog',
 		'sign-binary', 'verify-binary', 'publish-rekor', 'allow-root-workers', 'drop-master'));
 
@@ -257,6 +258,8 @@ foreach ($argv as $i => $arg) {
 		echo "  --pool-mode=MODE How workers are started: fork (forked from the server),\n";
 		echo "                   portable (own processes via proc_open; Windows), or\n";
 		echo "                   auto (default: fork where pcntl exists, else portable)\n";
+		echo "  --compat-mode=M  wrapper (default: file wrapper + source transform) or uopz\n";
+		echo "                   (needs php -d extension=.../uopz.so; docs/compat-uopz.md)\n";
 		echo "  --config=FILE    JSON config file (usually DIR/sites-enabled/SITE.conf)\n";
 		echo "  --conf-dir=DIR   Configuration directory laid out like /etc/apache2:\n";
 		echo "                   qbix.conf, ports.conf, mods-enabled/, conf-enabled/,\n";
@@ -1258,6 +1261,10 @@ if ($socketPath) {
 
 if ($opts['pool-mode'] !== null) {
 	Q_Config::set('Q', 'webserver', 'poolMode', (string) $opts['pool-mode']);
+}
+
+if ($opts['compat-mode'] !== null) {
+	Q_Config::set('Q', 'compat', 'mode', (string) $opts['compat-mode']);
 }
 
 // ── Portable pool worker ────────────────────────────
