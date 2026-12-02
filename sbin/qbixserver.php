@@ -1178,7 +1178,8 @@ if (!Q_Config::get('Q', 'compat', 'skipSourceCodeTransform', false)) {
 	$prewarmStarted = microtime(true);
 	// Not in a portable pool worker: each would walk the whole tree again.
 	// It transforms what it loads, as it loads it, through the same cache.
-	$prewarmCount = getenv('QBIX_POOL_WORKER') ? 0 : Q_WebServer_Compat::prewarm($prewarmDir);
+	// uopz compat mode transforms nothing, so there is nothing to prewarm.
+	$prewarmCount = (getenv('QBIX_POOL_WORKER') or Q_WebServer_Compat::mode() === 'uopz') ? 0 : Q_WebServer_Compat::prewarm($prewarmDir);
 	$prewarmMs = (microtime(true) - $prewarmStarted) * 1000;
 	if ($prewarmCount > 0) {
 		$stats = Q_WebServer_Compat::cacheStats();
@@ -1807,7 +1808,8 @@ fwrite(STDERR, "  │" . str_pad("  Root: " . $rootLabel, $W) . "│\n");
 fwrite(STDERR, "  │" . str_pad("  Mode: " . ($qbixMode ? 'Qbix Platform' : 'Standalone'), $W) . "│\n");
 if (!Q_Config::get('Q', 'compat', 'skipSourceCodeTransform', false)) {
 	$preset = $opts['preset'] ?: 'custom';
-	fwrite(STDERR, "  │" . str_pad("  Compat: $preset (source transform active)", $W) . "│\n");
+	$__compatHow = (class_exists('Q_WebServer_Compat') and Q_WebServer_Compat::mode() === 'uopz') ? 'uopz hooks, no file wrapper' : 'source transform active';
+	fwrite(STDERR, "  │" . str_pad("  Compat: $preset ($__compatHow)", $W) . "│\n");
 }
 $__poolLabel = class_exists('Q_WebServer_Fork') ? Q_WebServer_Fork::method() : 'detecting...';
 $__poolMode = strtolower((string) Q_Config::get('Q', 'webserver', 'poolMode', getenv('QBIX_POOL_MODE') ?: 'auto'));
