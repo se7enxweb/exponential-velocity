@@ -446,6 +446,16 @@ class Q_WebServer_Compat
 					if (!\Q_WebServer_Compat::$uopzLive) return \headers_sent($file, $line);
 					return \Q_WebServer_Compat::_headers_sent($file, $line);
 				};
+			} elseif (isset(self::$callableFirst[$name])) {
+				// The native call below runs in this class: a callable only its caller's class may call (a private
+				// method) becomes a Closure first (scopedCallable); the shims do the same for application code.
+				$hook = static function (...$args) use ($name, $to) {
+					if (!\Q_WebServer_Compat::$uopzLive) {
+						if ($args) $args[0] = \Q_WebServer_Compat::scopedCallable($args[0], $name);
+						return $name(...$args);
+					}
+					return $to(...$args);
+				};
 			} else {
 				$hook = static function (...$args) use ($name, $to) {
 					if (!\Q_WebServer_Compat::$uopzLive) return $name(...$args);
@@ -586,6 +596,66 @@ class Q_WebServer_Compat
 
 	/** @var array Autoloaders registered during this request (for cleanup) */
 	private static $requestAutoloaders = array();
+
+	/** @var array<string,Closure> scopedCallable() closures of autoloaders, so an unregister finds the one registered */
+	private static $scopedAutoloaders = array();
+
+	/** @var array<string,int> The hooked functions whose first argument is a callable (see scopedCallable()) */
+	private static $callableFirst = array(
+		'register_shutdown_function' => 1, 'set_error_handler' => 1, 'set_exception_handler' => 1,
+		'spl_autoload_register' => 1, 'spl_autoload_unregister' => 1,
+	);
+
+	/**
+	 * A callable the application may pass but Q_WebServer_Compat may not call: [$this, 'privateMethod'],
+	 * [static::class, 'protectedMethod'] or 'Class::privateMethod', valid in the caller's class only (Monolog's
+	 * StreamHandler hands set_error_handler() its private customErrorHandler). The shims call the native function,
+	 * or keep the callback to call later, from this class, where such a callable throws a TypeError; it is turned
+	 * into a Closure of the same method, which works from anywhere. Anything callable from here is returned as is,
+	 * so public callables (all common ones) keep their identity for comparisons and unregistering.
+	 *
+	 * @method scopedCallable
+	 * @static
+	 * @param {mixed} $callback
+	 * @param {string} [$for] the function it is given to: autoloaders are kept, so unregistering finds the same Closure
+	 * @return {mixed}
+	 */
+	static function scopedCallable($callback, $for = '')
+	{
+		if (is_string($callback) && strpos($callback, '::') !== false) {
+			$callback = explode('::', $callback, 2);
+		} elseif (!is_array($callback)) {
+			return $callback;
+		}
+		if (count($callback) !== 2 || !isset($callback[0], $callback[1]) || !is_string($callback[1]) || is_callable($callback)) {
+			return $callback;
+		}
+		list($target, $method) = $callback;
+		$class = is_object($target) ? get_class($target) : (is_string($target) ? $target : '');
+		if ($class === '' || strpos($method, '::') !== false || !method_exists($class, $method)) {
+			return $callback;   // the native function reports what is wrong with it, as without the compat layer
+		}
+		$key = '';
+		if ($for === 'spl_autoload_register' || $for === 'spl_autoload_unregister') {
+			$key = (is_object($target) ? '#' . spl_object_id($target) : $class) . '::' . strtolower($method);
+			if (isset(self::$scopedAutoloaders[$key])) {
+				$c = self::$scopedAutoloaders[$key];
+				if ($for === 'spl_autoload_unregister') unset(self::$scopedAutoloaders[$key]);
+				return $c;
+			}
+			if ($for === 'spl_autoload_unregister') return $callback;
+		}
+		try {
+			$r = new ReflectionMethod($class, $method);
+			if (PHP_VERSION_ID < 80100) $r->setAccessible(true);
+			$c = $r->isStatic() ? $r->getClosure(null) : (is_object($target) ? $r->getClosure($target) : null);
+		} catch (ReflectionException $e) {
+			return $callback;
+		}
+		if (!$c) return $callback;
+		if ($key !== '') self::$scopedAutoloaders[$key] = $c;
+		return $c;
+	}
 
 	/** @var array Boot-time autoloader list */
 	private static $bootAutoloaders = array();
@@ -2604,6 +2674,7 @@ class Q_WebServer_Compat
 	{
 		$args = func_get_args();
 		array_shift($args); // remove $callback
+		$callback = self::scopedCallable($callback);
 		self::$shutdownCallbacks[] = array($callback, $args);
 	}
 
@@ -2833,6 +2904,7 @@ class Q_WebServer_Compat
 	static function _set_error_handler($callback, $error_levels = E_ALL)
 	{
 		self::$errorHandlerStack[] = 'error';
+		$callback = self::scopedCallable($callback);
 		return set_error_handler($callback, $error_levels);
 	}
 
@@ -2842,6 +2914,7 @@ class Q_WebServer_Compat
 	static function _set_exception_handler($callback)
 	{
 		self::$errorHandlerStack[] = 'exception';
+		$callback = self::scopedCallable($callback);
 		return set_exception_handler($callback);
 	}
 
@@ -2877,6 +2950,7 @@ class Q_WebServer_Compat
 	 */
 	static function _spl_autoload_register($callback = null, $throw = true, $prepend = false)
 	{
+		$callback = self::scopedCallable($callback, 'spl_autoload_register');
 		$result = spl_autoload_register($callback, $throw, $prepend);
 		if ($result && $callback !== null) {
 			self::$requestAutoloaders[] = $callback;
@@ -2890,6 +2964,7 @@ class Q_WebServer_Compat
 	 */
 	static function _spl_autoload_unregister($callback)
 	{
+		$callback = self::scopedCallable($callback, 'spl_autoload_unregister');
 		$result = spl_autoload_unregister($callback);
 		if ($result) {
 			$key = array_search($callback, self::$requestAutoloaders, true);

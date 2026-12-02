@@ -79,6 +79,50 @@ function probe_exit_code()
 	echo "GONE";
 	exit(3);
 }
+// Callbacks only their own class may call, as Monolog StreamHandler hands set_error_handler() its private
+// customErrorHandler: the shims call the native functions from Q_WebServer_Compat (v0.0.4.87 threw a TypeError).
+class PrivateCallbacks
+{
+	public $seen = array();
+	public static $s = "";
+	function errorViaPrivate()
+	{
+		set_error_handler(array($this, "onError"));
+		trigger_error("probe", E_USER_WARNING);
+		restore_error_handler();
+		return implode(",", $this->seen);
+	}
+	private function onError($no, $str) { $this->seen[] = "err:" . $str; return true; }
+	function autoloadViaPrivate()
+	{
+		$ok = spl_autoload_register(array($this, "load"));
+		class_exists("UopzProbeAutoloaded" . mt_rand(), true);
+		$un = spl_autoload_unregister(array($this, "load"));
+		return ($ok ? "reg" : "noreg") . "," . implode(",", $this->seen) . "," . ($un ? "unreg" : "nounreg");
+	}
+	private function load($c) { $this->seen[] = "load"; }
+	static function staticViaString()
+	{
+		set_error_handler("PrivateCallbacks::onStatic");
+		trigger_error("s", E_USER_NOTICE);
+		restore_error_handler();
+		return self::$s;
+	}
+	private static function onStatic($n, $m) { self::$s = "static:" . $m; return true; }
+	function exceptionViaPrivate()
+	{
+		set_exception_handler(array($this, "onException"));
+		restore_exception_handler();
+		return "exc";
+	}
+	private function onException($e) {}
+	function shutdownViaPrivate($file)
+	{
+		register_shutdown_function(array($this, "atEnd"), $file);
+		return "registered";
+	}
+	private function atEnd($file) { file_put_contents($file, "shutdown-ran"); }
+}
 ');
 file_put_contents($root . DS . 'index.php', '<?php
 require __DIR__ . "/lib.php";
@@ -88,6 +132,8 @@ if ($a === "session") { probe_session(); return; }
 if ($a === "exit") { probe_exit(); return; }
 if ($a === "die") { probe_die(); echo "NOT-REACHED"; return; }
 if ($a === "exitcode") { probe_exit_code(); return; }
+if ($a === "private") { $p = new PrivateCallbacks(); echo $p->errorViaPrivate(), "|", (new PrivateCallbacks())->autoloadViaPrivate(), "|", PrivateCallbacks::staticViaString(), "|", $p->exceptionViaPrivate(); return; }
+if ($a === "shutdown") { @unlink(__DIR__ . "/shutdown.txt"); echo (new PrivateCallbacks())->shutdownViaPrivate(__DIR__ . "/shutdown.txt"); return; }
 if ($a === "mode") {
 	echo Q_WebServer_Compat::mode(), " wrapper=", Q_WebServer_Compat::wrapperInstalled() ? "yes" : "no",
 		" uopz=", extension_loaded("uopz") ? "yes" : "no", " pid=", getmypid();
@@ -119,7 +165,7 @@ register_shutdown_function(function () use ($base, $root, &$procs) {
 	}
 	foreach (glob($base . '/sess/*') ?: array() as $f) @unlink($f);
 	foreach (array($root . '/index.php', $root . '/lib.php', $base . '/config.json',
-		$base . '/log-uopz', $base . '/log-fallback') as $f) @unlink($f);
+		$base . '/log-uopz', $base . '/log-fallback', $root . '/shutdown.txt') as $f) @unlink($f);
 	@rmdir($base . '/sess'); @rmdir($root); @rmdir($base);
 });
 
@@ -198,6 +244,17 @@ function run_cases($port, $label)
 	}
 	list($st, $h, $body) = fetch('/index.php?a=exitcode', $port);
 	check("$label: exit(3) after http_response_code(404)", $st . ' ' . trim($body), '404 GONE');
+	for ($i = 0; $i < 3; ++$i) {
+		list($st, $h, $body) = fetch('/index.php?a=private', $port);
+		check("$label: private-method callbacks: error handler, autoloader (unregistered), Class::private, exception handler (#$i)",
+			$st . ' ' . trim($body), '200 err:probe|reg,load,unreg|static:s|exc');
+	}
+	global $root;
+	@unlink($root . '/shutdown.txt');
+	list($st, $h, $body) = fetch('/index.php?a=shutdown', $port);
+	check("$label: a private-method shutdown function is registered", $st . ' ' . trim($body), '200 registered');
+	for ($i = 0; $i < 20 && !is_file($root . '/shutdown.txt'); ++$i) usleep(100000);
+	check("$label: ...and runs at the end of the request", (string) @file_get_contents($root . '/shutdown.txt'), 'shutdown-ran');
 	list($st, $h, $body) = fetch('/index.php', $port);
 	check("$label: ordinary requests still work afterwards", $st . ' ' . trim($body), '200 INDEX');
 }
