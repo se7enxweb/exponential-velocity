@@ -119,3 +119,22 @@ the worker, and that the wrapper is not registered. It then starts a server
 that asks for uopz without the extension and asserts the warning, the fallback
 and the same cases. It is skipped when no `uopz.so` is found
 (`VELOCITY_UOPZ_SO`, else `/opt/exponential-velocity-uopz/<php>/uopz.so`).
+
+## Measured
+
+2026-12-02, cluster (18 cores, load average about 43 from other work), a copy of
+an Exponential 6.0.15 test site on tmpfs (SQLite), 4 persistent workers,
+`ab -c 8` for 30 s per run, wrapper mode then uopz mode back to back, CPU from
+`/proc` for the instance's process tree:
+
+| Page | Mode | req/s | p50 | CPU per page |
+|---|---|---|---|---|
+| `/user/login` (full render, never view cached) | wrapper | 11.3 | 322 ms | 228 ms |
+| | uopz | 12.1 | 336 ms | 219 ms (-4%) |
+| `/` (front page, layouts, view cache) | wrapper | 6.6 | 579 ms | 370 ms |
+| | uopz | 8.5 | 473 ms | 310 ms (-16%) |
+
+Correctness was the same in both modes: front page and a content page 200 with
+the same body, a 404 for a missing page, and `/ezjscore/call/ezjsc::time` (which
+ends with exit) 200 with its answer and the worker still serving. The loaded
+node makes the absolute numbers noisy; the CPU per page is the steadier figure.

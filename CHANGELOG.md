@@ -65,6 +65,14 @@ edited down to what a reader actually needs.
 
 ---
 
+## v0.0.4.87 — an optional uopz compat mode, off by default
+
+2026-12-02
+
+### Added
+
+- **Compat mode uopz** (`Q.compat.mode` `"uopz"`, `--compat-mode=uopz`, or `VELOCITY_COMPAT_MODE=uopz`): with the uopz extension loaded on the server's own command line (`-d extension=/path/uopz.so -d uopz.exit=0`), `header()`, `setcookie()`, `http_response_code()`, the session functions, the lifecycle functions and `exit`/`die` are replaced in place with `uopz_set_return()` instead of through the `file://`/`phar://` wrapper and the source transform. Includes, stats and opcache then run natively. The hooks act only while application code runs and call the native function otherwise, so the server's own code is never shimmed, and its own `exit` still ends a process. Needs PHP 8.4 or later and a uopz build from master (7.1.1 predates the `exit()` function). Without the extension the server warns and keeps the wrapper; without the setting nothing changes. Never load uopz from `php.d`: in PHP-FPM it would change `exit()` for every site. See [docs/compat-uopz.md](docs/compat-uopz.md).
+
 ## v0.0.4.86 — every static binary built again
 
 2026-12-01
