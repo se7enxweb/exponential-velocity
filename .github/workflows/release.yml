@@ -388,7 +388,21 @@ jobs:
           # of v0.0.4.86).
           $gitPins = @('${{ matrix.source_gits }}' -split ' ' | Where-Object { $_ })
           foreach ($g in $gitPins) { $libArg += "--custom-git=$g"; Write-Host "pinned (git): $g" }
-          function Clear-PinnedGits { foreach ($g in $gitPins) { $src = ($g -split ':')[0]; if (Test-Path "downloads\$src") { Remove-Item -Recurse -Force "downloads\$src"; Write-Host "removed downloads\$src" } } }
+          # Remove-Item -Recurse is not reliable on a git tree ("The directory is not empty" for
+          # .git\objects, windows-x64 php8.5 lite of v0.0.4.87), so the read-only bits go first and
+          # cmd's rmdir removes the folder, tried three times; a folder that stays is reported and
+          # left to spc rather than stopping the step here.
+          function Clear-PinnedGits {
+            foreach ($g in $gitPins) {
+              $dir = "downloads\" + ($g -split ':')[0]
+              for ($i = 1; $i -le 3 -and (Test-Path $dir); $i++) {
+                cmd /c "attrib -r -h -s `"$dir\*`" /s /d >nul 2>&1 & rmdir /s /q `"$dir`" >nul 2>&1"
+                if (Test-Path $dir) { Start-Sleep -Seconds 2 }
+              }
+              if (Test-Path $dir) { Write-Host "::warning::could not remove $dir" } else { Write-Host "removed $dir (if it was there)" }
+            }
+            $global:LASTEXITCODE = 0
+          }
           # Try with FFI first (needed for the copy-on-write fork shim), fall
           # back without it, in which case the server uses php-cgi per request.
           $exts = '${{ matrix.extensions }},ffi'
