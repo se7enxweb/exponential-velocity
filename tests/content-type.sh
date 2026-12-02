@@ -42,6 +42,9 @@ printf '<?php echo "plain";\n'                                  > "$ROOT/plain.p
 printf '<?php header("Content-Type: application/json"); echo "{}";\n' > "$ROOT/json.php"
 printf '<?php header("Content-Type: text/plain"); echo "t";\n'  > "$ROOT/txt.php"
 printf '<?php http_response_code(204);\n'                       > "$ROOT/empty.php"
+# Exponential Basic: the kernel sends one spelling, the page another; PHP's
+# header() replaces by name whatever the case, so only the second is sent.
+printf '<?php header("Content-Type: text/html; charset="); header("Content-type: text/html;charset=iso-8859-1"); echo "b";\n' > "$ROOT/twocase.php"
 
 echo "=============================================="
 echo " Qbix Server — Content-Type on PHP responses"
@@ -96,6 +99,12 @@ if [ "$s" = "204" ]; then
 else
     bad "expected 204 from empty.php, got $s"
 fi
+
+n=$(curl -s -D - -o /dev/null --max-time 12 "http://127.0.0.1:$PORT/twocase.php" 2>/dev/null | grep -ci '^content-type:')
+c=$(ctype twocase.php)
+[ "$n" = "1" ] && [ "$c" = "text/html;charset=iso-8859-1" ] \
+    && ok "a header set again in another case replaces the first (one Content-Type, $c)" \
+    || bad "a header set twice in two cases: $n Content-Type lines, first '${c:-none}'"
 
 echo
 echo "  passed: $PASS  failed: $FAIL"

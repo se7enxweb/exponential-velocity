@@ -8218,9 +8218,25 @@ WORKER;
 	 */
 	static function setResponseHeader($name, $value, $replace = true)
 	{
-		if ($replace || !isset(self::$_responseHeaders[$name])) {
+		// Header names are case-insensitive, as PHP's header() treats them:
+		// "Content-type" replaces an earlier "Content-Type".
+		$have = self::responseHeaderKey($name);
+		if ($have === null) {
+			self::$_responseHeaders[$name] = $value;
+		} elseif ($replace) {
+			unset(self::$_responseHeaders[$have]);
 			self::$_responseHeaders[$name] = $value;
 		}
+	}
+
+	/** The key a captured response header is kept under, whatever its case; null if none. */
+	private static function responseHeaderKey($name)
+	{
+		if (isset(self::$_responseHeaders[$name])) return $name;
+		foreach (self::$_responseHeaders as $k => $v) {
+			if (strcasecmp((string) $k, (string) $name) === 0) return $k;
+		}
+		return null;
 	}
 
 	/**
@@ -8237,7 +8253,7 @@ WORKER;
 		// had captured them correctly.
 		if (class_exists('Q_WebServer_State', false)) {
 			foreach (Q_WebServer_State::getHeaders() as $k => $v) {
-				if (!isset(self::$_responseHeaders[$k])) {
+				if (self::responseHeaderKey($k) === null) {
 					self::$_responseHeaders[$k] = $v;
 				}
 			}
@@ -8254,7 +8270,7 @@ WORKER;
 				if ($pos !== false) {
 					$name = trim(substr($h, 0, $pos));
 					$value = trim(substr($h, $pos + 1));
-					if (!isset(self::$_responseHeaders[$name])) {
+					if (self::responseHeaderKey($name) === null) {
 						self::$_responseHeaders[$name] = $value;
 					}
 				}

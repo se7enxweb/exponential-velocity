@@ -132,17 +132,44 @@ class Q_WebServer_State
 			self::rawCookie($value, $replace);
 			return;
 		}
-		if ($replace || !isset(self::$headers[$name])) {
+		self::store($name, $value, $replace);
+	}
+
+	/**
+	 * Keep one header. Header names are case-insensitive, as PHP's header()
+	 * treats them: "Content-type: ...;charset=iso-8859-1" replaces an earlier
+	 * "Content-Type: text/html; charset=" (Exponential Basic sends both), and
+	 * the name is written as the last call spelled it. A map keyed by the
+	 * exact spelling sent both, the empty charset first (2026-12-01).
+	 */
+	private static function store($name, $value, $replace)
+	{
+		$have = self::keyOf($name);
+		if ($have === null) {
+			self::$headers[$name] = $value;
+		} elseif ($replace) {
+			unset(self::$headers[$have]);
 			self::$headers[$name] = $value;
 		} else {
-			self::$headers[$name] .= ', ' . $value;
+			self::$headers[$have] .= ', ' . $value;
 		}
+	}
+
+	/** The key a header is kept under, whatever its case; null if it is not set. */
+	private static function keyOf($name)
+	{
+		if (isset(self::$headers[$name])) return $name;
+		foreach (self::$headers as $k => $v) {
+			if (strcasecmp((string) $k, (string) $name) === 0) return $k;
+		}
+		return null;
 	}
 
 	/** Read one header back. */
 	static function getHeader($name)
 	{
-		return isset(self::$headers[$name]) ? self::$headers[$name] : null;
+		$k = self::keyOf($name);
+		return $k === null ? null : self::$headers[$k];
 	}
 
 	/** Drop all accumulated headers. */
@@ -177,11 +204,7 @@ class Q_WebServer_State
 			if ($code) { self::$code = $code; }
 			return;
 		}
-		if ($replace || !isset(self::$headers[$name])) {
-			self::$headers[$name] = $value;
-		} else {
-			self::$headers[$name] .= ', ' . $value;
-		}
+		self::store($name, $value, $replace);
 		// As PHP's header(): a WWW-Authenticate challenge makes the answer a
 		// 401, unless the call names its own code.
 		if (!$code && strcasecmp($name, 'WWW-Authenticate') === 0) {
