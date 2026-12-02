@@ -65,6 +65,14 @@ edited down to what a reader actually needs.
 
 ---
 
+## v0.0.4.85 — a password file readable through an access list
+
+2026-12-01
+
+### Fixed
+
+- **A host's password file that the server may read through an access list or a further group is read.** `HostRules` asked `is_readable()` first, which under the compat file wrapper is answered from the mode bits alone; `/etc/nagios/passwd` (root:apache 0640, `setfacl u:nag:r`) was taken for unreadable and every request carrying a password answered 500. Tests: `tests/host-auth-acl.sh`.
+
 ## v0.0.4.84 — Symfony sessions in every worker; a header set twice in two cases is sent once
 
 2026-12-01
