@@ -46,6 +46,21 @@ $pinnedSources = array(
 	'yac' => 'https://pecl.php.net/get/yac-2.4.2.tgz',
 );
 
+// Sources static-php-cli clones from a moving branch, pinned to a release tag
+// (`spc download --custom-git=source:tag:url`). Passed to every build: spc
+// applies one only to a source the build downloads anyway.
+$pinnedGitSources = array(
+	// libaom (pulled in through libavif and libheif: the full variants' gd and
+	// imagick) is cloned from aom's main branch. Its main of 2026-12-02 turned
+	// MV_SPEED_FEATURES.subpel_search_method into an array but still assigns
+	// it a scalar in av1/encoder/speed_features.c:1454 ("array type
+	// 'SUBPEL_SEARCH_METHOD[6]' is not assignable"), so macos-arm64 php8.4 full
+	// of v0.0.4.85, the one build that fetched main afresh, failed. v3.15.3 is
+	// the newest release. Drop this once static-php-cli pins libaom itself or
+	// aom's main builds again.
+	'libaom' => 'v3.15.3:https://aomedia.googlesource.com/aom',
+);
+
 function pick($arg, array $all, $what)
 {
 	$arg = trim((string) $arg);
@@ -96,6 +111,11 @@ foreach (pick($argv[1] ?? '', $platforms, 'platform') as $p) {
 				// "source:url" pairs, space separated, each passed to
 				// `spc download` as --custom-url.
 				'source_urls' => implode(' ', $pins),
+				// "source:tag:url" triples, space separated, each passed to
+				// `spc download` as --custom-git.
+				'source_gits' => implode(' ', array_map(function ($s) use ($pinnedGitSources) {
+					return "$s:" . $pinnedGitSources[$s];
+				}, array_keys($pinnedGitSources))),
 				// Names this build's set of sources, for the download cache key.
 				'libs_key' => substr(sha1($exts . '|' . $libs), 0, 12),
 			);

@@ -152,8 +152,16 @@ jobs:
       # ── Unix build dependencies ──────────────────────────
       - name: Install system build dependencies (Linux)
         if: runner.os == 'Linux'
+        # The package index is fetched up to three times: ports.ubuntu.com
+        # served a half-synced index ("File has unexpected size ... Mirror
+        # sync in progress?") to linux-aarch64 php8.4 standard of v0.0.4.85,
+        # and one failed update cost that build.
         run: |
-          sudo apt-get update -qq
+          for try in 1 2 3; do
+            sudo apt-get update -qq && break
+            [ "$try" = 3 ] && { echo "::error::apt-get update failed 3 times"; exit 1; }
+            echo "apt-get update failed, retry $try of 3 in 30s"; sleep 30
+          done
           sudo apt-get install -y -qq \
             build-essential cmake autoconf automake libtool \
             pkg-config pkgconf bison re2c curl wget \
@@ -347,12 +355,15 @@ jobs:
         if: runner.os != 'Windows'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        # matrix.source_gits: sources cloned from a pinned tag rather than a moving
+        # branch (libaom: its main broke the build on 2026-12-02).
         # matrix.source_urls: sources taken from a pinned archive rather than
         # their newest release (packaging/ci/release-matrix.php says which and why).
         run: |
           libs='${{ matrix.libs }}'
           pins=()
           for p in ${{ matrix.source_urls }}; do pins+=("--custom-url=$p"); echo "pinned: $p"; done
+          for g in ${{ matrix.source_gits }}; do pins+=("--custom-git=$g"); echo "pinned (git): $g"; done
           for try in 1 2 3; do
             ./spc download --for-extensions='${{ matrix.extensions }}' \
               ${libs:+--for-libs="$libs"} --with-php='${{ matrix.php }}' "${pins[@]}" && exit 0
@@ -371,6 +382,7 @@ jobs:
           $libArg = @(); if ($libs) { $libArg = @("--for-libs=$libs") }
           # Sources taken from a pinned archive (packaging/ci/release-matrix.php).
           foreach ($p in ('${{ matrix.source_urls }}' -split ' ' | Where-Object { $_ })) { $libArg += "--custom-url=$p"; Write-Host "pinned: $p" }
+          foreach ($g in ('${{ matrix.source_gits }}' -split ' ' | Where-Object { $_ })) { $libArg += "--custom-git=$g"; Write-Host "pinned (git): $g" }
           # Try with FFI first (needed for the copy-on-write fork shim), fall
           # back without it, in which case the server uses php-cgi per request.
           $exts = '${{ matrix.extensions }},ffi'
