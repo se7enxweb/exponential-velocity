@@ -138,3 +138,30 @@ Correctness was the same in both modes: front page and a content page 200 with
 the same body, a 404 for a missing page, and `/ezjscore/call/ezjsc::time` (which
 ends with exit) 200 with its answer and the worker still serving. The loaded
 node makes the absolute numbers noisy; the CPU per page is the steadier figure.
+
+### Real traffic, replayed (2026-12-02)
+
+Method: the last 2,000 GET page requests from the busiest Exponential instance's
+access log on cluster (no POST, no admin or user URLs, no static files, no
+probes or health checks; 1,245 unique paths), mapped by hash onto the test
+site's own 57 page URLs so that a path that repeats in the log repeats in the
+replay. A copy of the SQLite test site on tmpfs, 4 persistent workers, the
+production instance's PHP settings (opcache on, 512 MB) without its Redis
+session store. Every URL rendered once to warm up, then concurrency 8 for 120 s
+in wrapper mode and 120 s in uopz mode, back to back. CPU from `/proc` for the
+instance's process tree, PSS from `smaps_rollup` at the end of each window.
+
+| | wrapper | uopz | change |
+|---|---|---|---|
+| requests in 120 s | 1,180 | 1,683 | |
+| req/s | 9.79 | 13.90 | +42.0% |
+| CPU per request | 214.0 ms | 188.5 ms | **-11.9%** |
+| p50 | 331 ms | 268 ms | -18.9% |
+| p95 | 3,004 ms | 1,882 ms | -37.4% |
+| p99 | 4,948 ms | 2,730 ms | -44.8% |
+| errors (5xx or connection) | 0 | 0 | |
+| PSS of the instance | 590 MB | 285 MB | -51.6% (mostly the wrapper's transform cache) |
+| node load average in the window | 60.4 | 64.7 | noisy; uopz ran under slightly more load |
+
+Both modes answered the same statuses in the same share (200, and 403 for one
+test-site URL).
