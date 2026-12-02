@@ -382,14 +382,22 @@ jobs:
           $libArg = @(); if ($libs) { $libArg = @("--for-libs=$libs") }
           # Sources taken from a pinned archive (packaging/ci/release-matrix.php).
           foreach ($p in ('${{ matrix.source_urls }}' -split ' ' | Where-Object { $_ })) { $libArg += "--custom-url=$p"; Write-Host "pinned: $p" }
-          foreach ($g in ('${{ matrix.source_gits }}' -split ' ' | Where-Object { $_ })) { $libArg += "--custom-git=$g"; Write-Host "pinned (git): $g" }
+          # A pinned git source is removed from the download folder before every download: spc forces a
+          # fresh clone, and on Windows it cannot delete the read-only pack files of the clone already
+          # there (Permission denied), so the new clone failed with git exit 128 (every Windows build
+          # of v0.0.4.86).
+          $gitPins = @('${{ matrix.source_gits }}' -split ' ' | Where-Object { $_ })
+          foreach ($g in $gitPins) { $libArg += "--custom-git=$g"; Write-Host "pinned (git): $g" }
+          function Clear-PinnedGits { foreach ($g in $gitPins) { $src = ($g -split ':')[0]; if (Test-Path "downloads\$src") { Remove-Item -Recurse -Force "downloads\$src"; Write-Host "removed downloads\$src" } } }
           # Try with FFI first (needed for the copy-on-write fork shim), fall
           # back without it, in which case the server uses php-cgi per request.
           $exts = '${{ matrix.extensions }},ffi'
+          Clear-PinnedGits
           php spc-src\bin\spc download --for-extensions="$exts" @libArg --with-php=$phpVer 2>&1
           if ($LASTEXITCODE -ne 0) {
             Write-Host "FFI download failed, building without it (will use php-cgi mode)"
             $exts = '${{ matrix.extensions }}'
+            Clear-PinnedGits
             php spc-src\bin\spc download --for-extensions="$exts" @libArg --with-php=$phpVer
           }
           # One failed fetch should not cost the whole platform. v0.0.4.23 lost
@@ -399,6 +407,7 @@ jobs:
           for ($try = 1; $try -le 3 -and $LASTEXITCODE -ne 0; $try++) {
             Write-Host "download failed, retry $try of 3 in 15s"
             Start-Sleep -Seconds 15
+            Clear-PinnedGits
             php spc-src\bin\spc download --for-extensions="$exts" @libArg --with-php=$phpVer
           }
           if ($LASTEXITCODE -ne 0) {
