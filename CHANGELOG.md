@@ -65,6 +65,15 @@ edited down to what a reader actually needs.
 
 ---
 
+## v0.0.4.84 — Symfony sessions in every worker; a header set twice in two cases is sent once
+
+2026-12-01
+
+### Fixed
+
+- **The server's console lines no longer mark the headers of every worker as sent.** The start-up, pool and shutdown lines were printed with `echo`; under the command-line SAPI the first byte through PHP's output layer marks the headers as sent for the whole process, and each forked worker inherits it. `session_set_save_handler()` and `session_cache_limiter()` then failed in every request ("headers already sent from Q/WebServer.php"), and every Symfony site answered 500. The lines go to the STDOUT stream now (`Q_WebServer::console()`). Tests: `tests/no-output-before-app.sh`.
+- **A header set again in another case replaces the first**, as PHP's `header()` does: `Content-Type: text/html; charset=` and then `Content-type: text/html;charset=iso-8859-1` (Exponential Basic) sent both lines, the empty charset first. Tests: `tests/content-type.sh`.
+
 ## v0.0.4.83 — host rules as Apache runs them: rules without [L], "- [L]", [T=], a DirectoryIndex per directory; a start without git
 
 2026-12-01
