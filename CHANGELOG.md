@@ -65,7 +65,9 @@ edited down to what a reader actually needs.
 
 ---
 
-## Unreleased
+## v0.0.4.89 — a start never walks an application's cache
+
+2026-12-03
 
 ### Fixed
 

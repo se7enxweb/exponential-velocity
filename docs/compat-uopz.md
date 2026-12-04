@@ -18,6 +18,11 @@ opcache cannot serve wrapped files as well as plain files. In uopz mode
 includes, stats and opcache run natively. Only the calls to the replaced
 functions pay for a closure call.
 
+uopz mode also starts sooner: it transforms nothing, so the server skips the
+prewarm walk of the tree that wrapper mode runs before it listens (bounded since
+v0.0.4.89 by `Q.compat.prewarmSeconds` and `Q.compat.prewarmExclude`; before
+it, `--compat-mode` was applied after the walk and uopz servers walked anyway).
+
 ## What uopz mode replaces
 
 Every entry of the compat table that changes request behaviour: `header`,
