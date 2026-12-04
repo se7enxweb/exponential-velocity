@@ -1159,6 +1159,15 @@ if (Q_Config::get('Q', 'trust', 'enabled', false)) {
 	}
 }
 
+// The compat mode is known before the prewarm below asks for it. Set further
+// down, it came too late: a server started with --compat-mode=uopz ran the
+// walk anyway (uopz transforms nothing, so all of it was wasted), and on a
+// document root inside a large hosting tree that walk held the start for
+// minutes before the server listened (682 s on one start).
+if ($opts['compat-mode'] !== null) {
+	Q_Config::set('Q', 'compat', 'mode', (string) $opts['compat-mode']);
+}
+
 // Initialize framework compatibility layer if enabled
 if (!Q_Config::get('Q', 'compat', 'skipSourceCodeTransform', false)) {
 	if (!class_exists('Q_WebServer_Compat', false)) {
@@ -1168,8 +1177,11 @@ if (!Q_Config::get('Q', 'compat', 'skipSourceCodeTransform', false)) {
 	// Fork children inherit via COW — zero per-request I/O.
 	// Prewarm from the project root (parent of web root) so vendor/, app/,
 	// src/ etc. are all cached. The web root is typically public/ or web/.
+	// With --project-root=none there is no project above the document root:
+	// the directory above is someone else's tree (a hosting account's whole
+	// web space), and only the document root itself is this server's code.
 	$prewarmDir = Q_Config::get('Q', 'compat', 'prewarmDir', null)
-		?: $projectRoot;  // one level above --root, or --project-root
+		?: ($loadProject ? $projectRoot : $webDir);  // one level above --root, or --project-root
 	// A document root directly under / -- a container's /app -- has no
 	// project above it: one level up is the whole filesystem, which the walk
 	// tried to prewarm (and, trimmed to '', crashed on before it could).
@@ -1194,7 +1206,10 @@ if (!Q_Config::get('Q', 'compat', 'skipSourceCodeTransform', false)) {
 			. $stats['passthrough'] . " pass-through, "
 			. round($stats['bytes'] / 1024) . "KB, "
 			. $reused . " reused, "
-			. round($prewarmMs) . "ms)\n");
+			. round($prewarmMs) . "ms"
+			. (method_exists('Q_WebServer_Compat', 'prewarmTimedOut') && Q_WebServer_Compat::prewarmTimedOut()
+				? ", stopped at its time budget Q.compat.prewarmSeconds; the rest is transformed as it loads" : '')
+			. ")\n");
 	}
 }
 
@@ -1264,9 +1279,7 @@ if ($opts['pool-mode'] !== null) {
 	Q_Config::set('Q', 'webserver', 'poolMode', (string) $opts['pool-mode']);
 }
 
-if ($opts['compat-mode'] !== null) {
-	Q_Config::set('Q', 'compat', 'mode', (string) $opts['compat-mode']);
-}
+// --compat-mode is applied before the prewarm, further up.
 
 // ── Portable pool worker ────────────────────────────
 // A worker of a portable pool (Q_WebServer_PortablePool) is this script, run

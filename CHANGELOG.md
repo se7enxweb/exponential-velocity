@@ -65,6 +65,14 @@ edited down to what a reader actually needs.
 
 ---
 
+## Unreleased
+
+### Fixed
+
+- **A start never walks an application's cache: the compat prewarm is bounded, skipped in uopz mode, and kept to the document root under `--project-root=none`.** The prewarm runs in the parent before the server listens. `--compat-mode` was applied after it, so a server in uopz mode (which transforms nothing) walked anyway; with `--project-root=none` it walked the directory above the document root, a hosting account's whole web space; and its 5000-file limit counts PHP files only, so an Exponential `var/<siteaccess>/cache/template-block` tree was stat()ed in full. One start held its port closed for 682 s (others 80-250 s). Now `--compat-mode` is applied first, `--project-root=none` prewarms the document root itself, data directories are never entered (`.git`, `.svn`, `.hg`, `node_modules`, `cache`, `caches`, `log`, `logs`, `tmp`, `temp`, `sessions`, `session`, `storage`, `tests`, `Tests`; `Q.compat.prewarmExclude` replaces the list) and the walk has a time budget, `Q.compat.prewarmSeconds` (10; 0: no prewarm). What it does not reach is transformed as it first loads, and a walk stopped at its budget keeps the entries it did not reach for the next start. The start line says when the budget stopped it. Test: `tests/unit-compat-prewarm-bounds.php`.
+
+---
+
 ## v0.0.4.88 — private-method callbacks under the compat layer
 
 2026-12-02

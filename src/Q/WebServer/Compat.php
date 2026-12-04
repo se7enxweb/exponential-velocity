@@ -1430,6 +1430,7 @@ class Q_WebServer_Compat
 
 	/** How many entries the last prewarm() took from disk instead of redoing. */
 	private static $prewarmReused = 0;
+	private static $prewarmTimedOut = false;
 
 	/**
 	 * Where the pre-warm result is kept between starts.
@@ -1594,14 +1595,39 @@ class Q_WebServer_Compat
 		$fresh = array();
 		$dirty = false;
 
-		$iterator = new \RecursiveIteratorIterator(
+		// The walk runs before the server listens, so it is bounded twice.
+		// Directories that hold data rather than code (an application's cache,
+		// logs, sessions, version control, node_modules) are never entered:
+		// the file limit counts PHP files only, so a cache tree of hundreds of
+		// thousands of entries was stat()ed in full before the limit was ever
+		// reached (an Exponential var/<siteaccess>/cache/template-block tree
+		// held a start for 682 s). And the whole walk has a time budget: what
+		// it did not reach is transformed as it is first loaded, through the
+		// same cache, exactly as a file created after the start is.
+		$exclude = self::prewarmExcludes();
+		$budget = (float) self::config('prewarmSeconds', 10);
+		self::$prewarmTimedOut = false;
+		if ($budget <= 0) return 0;
+		$deadline = microtime(true) + $budget;
+		$timedOut = false;
+		$filter = new \RecursiveCallbackFilterIterator(
 			new \RecursiveDirectoryIterator($dir, \FilesystemIterator::SKIP_DOTS),
+			function ($current, $key, $it) use ($exclude, $deadline, &$timedOut) {
+				if ($timedOut) return false;
+				if (microtime(true) > $deadline) { $timedOut = true; return false; }
+				if ($it->hasChildren()) return !isset($exclude[$current->getFilename()]);
+				return true;
+			}
+		);
+		$iterator = new \RecursiveIteratorIterator(
+			$filter,
 			\RecursiveIteratorIterator::SELF_FIRST,
 			// A directory it may not read (another user's, a service account's
 			// view of the tree) is skipped, not fatal at start.
 			\RecursiveIteratorIterator::CATCH_GET_CHILD
 		);
 		foreach ($iterator as $file) {
+			if ($timedOut) break;
 			if ($count >= $maxFiles) break;
 			if (!$file->isFile()) continue;
 			if ($file->getExtension() !== 'php') continue;
@@ -1645,13 +1671,58 @@ class Q_WebServer_Compat
 		// recorded at request time for files created since are kept.
 		self::$transformCache = $fresh + self::$transformCache;
 		self::$prewarmReused = $reused;
+		self::$prewarmTimedOut = $timedOut;
 
+		// A walk cut short by its budget did not see the rest of the tree:
+		// the entries it did not reach are kept for the next start, which
+		// checks each against size and mtime before it reuses it, as always.
+		$keep = ($timedOut && $previous !== null) ? $fresh + $previous : $fresh;
 		// A file that disappeared since the last start leaves no trace in the
 		// walk, so a changed entry count is itself a reason to rewrite.
-		if ($dirty || $previous === null || count($previous) !== count($fresh)) {
-			self::savePersisted($root, $fresh);
+		if ($dirty || $previous === null || count($previous) !== count($keep)) {
+			self::savePersisted($root, $keep);
 		}
 		return $count;
+	}
+
+	/**
+	 * Whether the last prewarm() stopped at its time budget (Q.compat.prewarmSeconds).
+	 * @method prewarmTimedOut
+	 * @static
+	 * @return {boolean}
+	 */
+	static function prewarmTimedOut()
+	{
+		return self::$prewarmTimedOut;
+	}
+
+	/**
+	 * Directory names prewarm() never enters, as a set: Q.compat.prewarmExclude
+	 * when it is configured (a list of names, replacing the default), else the
+	 * directories that hold data, not code.
+	 * @method prewarmExcludes
+	 * @static
+	 * @return {array} name => true
+	 */
+	static function prewarmExcludes()
+	{
+		$names = self::config('prewarmExclude', null);
+		if (!is_array($names)) {
+			$names = array('.git', '.svn', '.hg', 'node_modules', 'cache', 'caches',
+				'log', 'logs', 'tmp', 'temp', 'sessions', 'session', 'storage',
+				'tests', 'Tests');
+		}
+		$set = array();
+		foreach ($names as $n) {
+			if (is_string($n) && $n !== '') $set[$n] = true;
+		}
+		return $set;
+	}
+
+	/** A Q.compat.<name> setting, or $default when Q_Config is not loaded. */
+	private static function config($name, $default)
+	{
+		return class_exists('Q_Config', false) ? Q_Config::get('Q', 'compat', $name, $default) : $default;
 	}
 
 	/**
