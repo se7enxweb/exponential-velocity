@@ -25,7 +25,8 @@
  * The request goes to the service when: the module is enabled, the host has a
  * "node" block with an upstream and a prefix, the method is GET or HEAD, the
  * path starts with the prefix, the path does not end in a static file
- * extension ("static", a regex alternation) and the request does not carry
+ * extension ("static", a regex alternation; the service's own assets under
+ * <prefix>_ssr/ always go) and the request does not carry
  * "X-Exp-SSR: off". It is sent with the request's own headers, X-Forwarded-For,
  * X-Forwarded-Proto, X-Forwarded-Host and an X-Request-Id (the request's own,
  * else a new one).
@@ -81,7 +82,9 @@ class Q_WebServer_Node
 		if (($q = strpos($path, '?')) !== false) $path = substr($path, 0, $q);
 		if (strncmp($path, $prefix, strlen($prefix)) !== 0) return null;
 		$static = (string) Q_Config::get('Q', 'webserver', 'node', 'static', self::STATIC_EXT);
-		if ($static !== '' and preg_match('/\.(?:' . $static . ')$/i', $path)) return null;
+		// The service's own assets (its browser bundle under <prefix>_ssr/) are only the service's, whatever they end in.
+		if ($static !== '' and strncmp($path, $prefix . '_ssr/', strlen($prefix) + 5) !== 0
+			and preg_match('/\.(?:' . $static . ')$/i', $path)) return null;
 		$timeout = (float) ($cfg['timeout'] ?? Q_Config::get('Q', 'webserver', 'node', 'timeout', 5));
 		return array('address' => Q_WebServer_Upstream::address($cfg['upstream']), 'timeout' => max(0.2, $timeout), 'host' => $host);
 	}

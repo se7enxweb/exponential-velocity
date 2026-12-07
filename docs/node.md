@@ -39,7 +39,8 @@ of static file extensions that never go to the service. Restart to apply.
 ## What goes where
 
 To the service: **GET and HEAD** whose path starts with the prefix and does not
-end in a static file extension, unless the request carries `X-Exp-SSR: off`
+end in a static file extension (the service's own assets under `<prefix>_ssr/`,
+such as its browser bundle, always go), unless the request carries `X-Exp-SSR: off`
 (a test harness asks for the server's own page of the same URL that way). The
 request goes with its own headers (`Cookie`, `Accept-Language` ...),
 `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host` and an

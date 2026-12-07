@@ -48,6 +48,7 @@ check('OPTIONS stays here', Q_WebServer_Node::target(req('OPTIONS', '/react/a'))
 check('the prefix without its slash stays here', Q_WebServer_Node::target(req('GET', '/react')), null);
 check('another path stays here', Q_WebServer_Node::target(req('GET', '/reactor/a')), null);
 check('a static file extension stays here', Q_WebServer_Node::target(req('GET', '/react/app.CSS')), null);
+check('the service\'s own assets under the prefix\'s _ssr/ go, whatever they end in', Q_WebServer_Node::target(req('GET', '/react/_ssr/assets/app.js'))['host'] ?? null, 'site.test');
 check('"X-Exp-SSR: off" stays here', Q_WebServer_Node::target(req('GET', '/react/a', array('x-exp-ssr' => 'Off'))), null);
 check('a host without a node block stays here', Q_WebServer_Node::target(req('GET', '/react/a', array('host' => 'other.test'))), null);
 Q_Config::set('Q', 'webserver', 'hosts', 'site.test', 'node', array('upstream' => 'unix:/run/ssr.sock', 'prefix' => 'react', 'timeout' => 2));
