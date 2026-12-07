@@ -65,6 +65,14 @@ edited down to what a reader actually needs.
 
 ---
 
+## Unreleased
+
+### Added
+
+- **The node module: a host's URL prefix rendered by a server-side-rendering service (Node.js), served by the server itself whenever the service cannot or will not.** Enabled Debian style (`mods-available/node.conf`, shipped with the engine and installed by `qbixctl mod:enable node` when the tree has none) and configured per host (`Q.webserver.hosts.<host>.node`: `upstream`, `prefix`, `timeout`). GET and HEAD under the prefix go to the service with `X-Forwarded-*` and an `X-Request-Id`; a refused or slow service, any 5xx, `X-Exp-SSR: pass` or `X-Accel-Redirect` in its answer give the request back, and it is run again through the normal path on the same connection. POST and other methods, other paths, static files and `X-Exp-SSR: off` never reach the service. Docs: `docs/node.md`. Tests: `tests/unit-node-module.php`, `tests/node-module.sh`.
+
+---
+
 ## v0.0.4.89 — a start never walks an application's cache
 
 2026-12-03

@@ -150,6 +150,7 @@ You can also package your entire app — code, assets, SQLite database — into 
 | 🪟 | [Windows](docs/windows.md) | The portable worker pool, the Windows service installer `vcc.ps1`, `%ProgramData%\vc`, what is tested |
 | 🔓 | [Running without root](docs/running-without-root.md) | What needs root and what does not, `--user`, `--drop-master` |
 | 👥 | [Many users: pools and upstreams](docs/multiuser.md) | Worker pools per system user, upstreams by host, a site's `.htaccess` access control and URL rules |
+| ⚛️ | [The node module](docs/node.md) | A host's URL prefix rendered by a Node.js SSR service, served by the server itself whenever the service cannot or will not |
 | ↩️ | [Host fallback](docs/host-fallback.md) | A host Velocity cannot serve goes back to the previous server |
 | 🎩 | [PHP 8.0 & Red Hat Enterprise Linux](docs/rhel.md) | PHP 8.0 to 8.5: why 8.0 works, what differs there, installing on RHEL 8 and 9, extensions, systemd, SELinux, verifying |
 | 📀 | [Binaries & Signing](docs/binaries.md) | Pack apps, manage like zip, ECDSA M-of-N signing, Rekor, platform signing |
