@@ -65,6 +65,21 @@ edited down to what a reader actually needs.
 
 ---
 
+## v0.0.4.92 — a purge on one server of a cluster empties every server's response cache
+
+2026-12-10
+
+### Added
+
+- **More than one generation marker: `Q.web.cache.generationFiles`, and generation sources in code.** The generation is the newest modification time of `generationFile` and every file in `generationFiles`, so touching any of them invalidates every entry stored before it. For servers that each keep their own response cache in front of one application which writes its purges to a file all of them see: name that file, and a purge made on any server empties this server's copy within a second. Before, a page purged on another server was served here until this server's own marker moved (28 s for one page of an Exponential cluster). `Q_WebServer_Cache::addGenerationSource($callback)` lets code name markers; it is asked at start and then at most once a minute, and a callback that throws names nothing and is logged once. Docs: [docs/cache.md](docs/cache.md#more-than-one-marker-a-clusters-shared-purge-state). Tests: `tests/unit-cache-generation-files.php` (27 cases), `tests/unit-cache-generation-shared-marker.php` (a running server, the shared marker renamed over as an application writes it).
+- **Exponential Velocity (`--distribution=vc`): the shared purge state of an Exponential cluster is a generation marker.** Read from Exponential's HTTP cache contract (`httpcache.ini [HttpCacheSettings] SharedStateDir`, its `sharedDir`): the application's own `sharedStatePath()` when its class is loaded, else the contract file. Nothing on a single server, for another application cache, or with the contract switched off.
+
+### Fixed
+
+- **A generation marker on a network disk is seen within the second it is checked.** Markers are read through an open handle instead of a bare `stat()`, which NFS may answer from its attribute cache for up to a minute; opening the file asks the file server. A marker the process cannot open is still judged by its `stat()`.
+
+---
+
 ## v0.0.4.91 — the node module: a URL prefix rendered by a server-side-rendering service, with the server's own pages as the fallback
 
 2026-12-10
