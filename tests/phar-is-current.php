@@ -31,7 +31,7 @@ if (!is_file($pharCopy)) {
 
 // The same selection build-phar.php makes: all of src/, the programs in sbin/
 // and bin/ with the forwarders at their former paths (build_phar_programs()),
-// the extension manifest, all of web/ and designs/.
+// the extension manifest, the shipped modules (packaging/etc/qbix/mods-available), all of web/ and designs/.
 $programs = array('sbin/qbixserver.php', 'sbin/qbixctl.php', 'sbin/qbixconsole.php', 'bin/qshell.php',
 	'qbixserver.php', 'qbixctl.php', 'qbixconsole.php', 'qshell.php');
 $expected = array();
@@ -50,6 +50,9 @@ foreach ($programs as $f) $expected[$f] = sha1_file("$base/$f");
 if (is_file($base . '/DISTRIBUTION')) $expected['DISTRIBUTION'] = sha1_file($base . '/DISTRIBUTION');
 foreach (array('build/extensions.json', 'build/extensions.schema.json') as $f) {
 	if (is_file("$base/$f")) $expected[$f] = sha1_file("$base/$f");
+}
+foreach ((array) glob($base . '/packaging/etc/qbix/mods-available/*.conf') as $f) {
+	$expected['packaging/etc/qbix/mods-available/' . basename($f)] = sha1_file($f);
 }
 $add($base . '/web');
 $add($base . '/designs');

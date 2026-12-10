@@ -238,6 +238,10 @@ class Q_WebServer_Upstream
 			Q_Evented::cancel($r['w']['cW']);
 			unset($r['w']['cW']);
 		}
+		if (!empty($r['paused']) and !$r['upDone'] and strlen($r['toClient']) <= 262144) {
+			$r['paused'] = false;
+			$r['w']['upR'] = Q_Evented::onReadable($r['up'], function () use ($key) { self::fromUpstream($key); });
+		}
 		if ($r['upDone'] and $r['toClient'] === '') self::finish($key);
 	}
 
@@ -245,8 +249,15 @@ class Q_WebServer_Upstream
 	{
 		if (!isset(self::$relays[$key])) return;
 		$r =& self::$relays[$key];
-		// Do not read faster than the client takes it.
-		if (strlen($r['toClient']) > 1048576) return;
+		// Do not read faster than the client takes it: the watcher is put away
+		// (a level-triggered one left in place fires again at once, a busy loop)
+		// and pump() puts it back once the client has taken what is waiting.
+		if (strlen($r['toClient']) > 1048576) {
+			if (isset($r['w']['upR'])) { Q_Evented::cancel($r['w']['upR']); unset($r['w']['upR']); }
+			$r['paused'] = true;
+			self::pump($key);
+			return;
+		}
 		$chunk = @fread($r['up'], 65536);
 		if ($chunk === false or ($chunk === '' and feof($r['up']))) {
 			$r['upDone'] = true;

@@ -112,7 +112,7 @@ foreach (array('qbixserver', 'qbixctl', 'qbixconsole') as $t) {
 $contents[] = array('src' => '../share/exponential-velocity/bin/qshell.php', 'dst' => '/usr/bin/vc-qshell', 'type' => 'symlink');
 $contents[] = array('src' => 'packaging/systemd/exponential-velocity.service', 'dst' => "$unitDir/exponential-velocity.service", 'file_info' => array('mode' => 0644));
 $contents[] = array('src' => 'packaging/systemd/exponential-velocity.default', 'dst' => '/etc/default/exponential-velocity', 'type' => 'config|noreplace', 'file_info' => array('mode' => 0644));
-foreach (array('qbix.conf', 'ports.conf', 'envvars', 'sites-available/default.conf') as $f) {
+foreach (array('qbix.conf', 'ports.conf', 'envvars', 'sites-available/default.conf', 'mods-available/node.conf') as $f) {
 	$contents[] = array('src' => "packaging/etc/qbix/$f", 'dst' => "/etc/qbix/$f", 'type' => 'config|noreplace', 'file_info' => array('mode' => 0644));
 }
 foreach (array('conf-available', 'conf-enabled', 'mods-available', 'mods-enabled', 'sites-available', 'sites-enabled', 'designs', 'ssl') as $d) {

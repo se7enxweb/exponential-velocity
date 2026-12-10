@@ -333,6 +333,13 @@ class Q_WebServer_Ctl
 				and (string) @file_get_contents($available) === (string) @file_get_contents($link);
 		};
 		if ($enable) {
+			// A module this engine ships (packaging/etc/qbix/mods-available, the node module) is put in
+			// mods-available first when the tree does not have it yet; a file already there is never replaced.
+			$bundled = dirname(__DIR__, 3) . "/packaging/etc/qbix/mods-available/$name.conf";
+			if ($pair === 'mod' and !is_file($available) and is_file($bundled) and is_dir($dir)) {
+				if (!is_dir(dirname($available))) @mkdir(dirname($available), 0755, true);
+				if (!@copy($bundled, $available)) return array(false, "could not install $available from the engine's $name module");
+			}
 			if (!is_file($available)) return array(false, "no $p-available/$name.conf");
 			if ($windows and !is_link($link) and is_file($link) and !$sameContent()) {
 				if (!@copy($available, $link)) return array(false, "could not refresh $link");

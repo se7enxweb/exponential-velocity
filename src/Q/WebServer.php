@@ -4029,6 +4029,24 @@ class Q_WebServer
 			return false;
 		}
 
+		// The node module (Q_WebServer_Node): GET/HEAD under a host's prefix go
+		// to its server-side-rendering service first. The relay owns the
+		// connection meanwhile; when the service cannot or will not answer, the
+		// request is given back and run here again, this time past this point,
+		// exactly as if the module were not configured.
+		$nodeKey = (int) $client;
+		if (isset(Q_WebServer_Node::$replay[$nodeKey])) {
+			unset(Q_WebServer_Node::$replay[$nodeKey]);
+		} elseif (($node = Q_WebServer_Node::target($parsed)) !== null) {
+			$raw = (string) (self::$buffers[$nodeKey] ?? '');
+			$ip = (string) (self::$clientInfo[$nodeKey]['ip'] ?? '');
+			$count = max(0, (int) (self::$keepAliveCount[$nodeKey] ?? 1) - 1);
+			Q_WebServer_Node::relay($client, $parsed, $node, function () use ($client, $raw, $ip, $count) {
+				Q_WebServer::replayRequest($client, $raw, $ip, $count);
+			});
+			return true;
+		}
+
 		// The domain's document root, for this request (restored by the
 		// caller's finally). Before the reverse cache, whose key carries it.
 		self::applyDomainRoot($parsed);
@@ -8219,6 +8237,38 @@ WORKER;
 		unset(self::$buffers[$key], self::$clientInfo[$key],
 			self::$keepAliveCount[$key], self::$clientState[$key],
 			self::$timerKind[$key], self::$chunkScans[$key], self::$drainUntil[$key]);
+	}
+
+	/**
+	 * Take a client back that handleRequest() had let go of (true) and run its
+	 * request again from the bytes it was read from: the node module's
+	 * fallback. The request is marked (Q_WebServer_Node::$replay) so this run
+	 * serves it here; what follows on the connection is handled as usual.
+	 * @method replayRequest
+	 * @static
+	 * @param {resource} $client
+	 * @param {string} $raw the request as it was read (and any bytes after it)
+	 * @param {string} $ip the peer address the server had for it
+	 * @param {int} $count the connection's request count before this request
+	 */
+	static function replayRequest($client, $raw, $ip, $count)
+	{
+		$key = (int) $client;
+		if (!is_resource($client) or $raw === '') {
+			if (is_resource($client)) @fclose($client);
+			return;
+		}
+		self::$clients[$key] = $client;
+		self::$buffers[$key] = $raw;
+		self::$keepAliveCount[$key] = (int) $count;
+		self::$clientInfo[$key] = array('ip' => $ip !== '' ? $ip : self::peerIp($client), 'connectTime' => microtime(true));
+		self::$clientState[$key] = 'reading';
+		if (isset(self::$clientWatchers[$key])) Q_Evented::cancel(self::$clientWatchers[$key]);
+		self::$clientWatchers[$key] = Q_Evented::onReadable($client, function ($c) { Q_WebServer::onClientData($c); });
+		Q_WebServer_Node::$replay[$key] = true;
+		self::onClientData($client);
+		// Taken by handleRequest() as it passes the node module's place; never left for the next request.
+		unset(Q_WebServer_Node::$replay[$key]);
 	}
 
 	/**
