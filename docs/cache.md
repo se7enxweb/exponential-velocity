@@ -206,6 +206,42 @@ again stays on disk until the sweep removes it.
 `cache:clear` touches `generationFile` when one is configured, otherwise
 `.generation` in `--cache-dir` or `dir`, creating the directory when it is missing.
 
+#### More than one marker: a cluster's shared purge state
+
+`generationFiles` names further markers. Each counts like `generationFile`: the
+generation is the newest modification time of them all, so touching any one of
+them invalidates every entry stored before it.
+
+```json
+{ "Q": { "web": { "cache": {
+  "generationFile":  "/srv/app/var/cache/httpcache/state.ser",
+  "generationFiles": ["/mnt/shared/app-httpcache/state.ser"]
+} } } }
+```
+
+This is for several servers that each keep their own response cache in front of
+one application. The application purges its own state on the server where the
+change was made; if it also writes every purge to a file all servers see (on a
+shared disk), name that file here, and a purge made on any server empties this
+server's copy of the page within a second. Without it, a page purged on another
+server was still served here until this server's own marker moved.
+
+Every marker is read through an open handle, not a bare `stat()`: on a network
+disk (NFS) a `stat()` may be answered from the client's attribute cache for up
+to a minute, while opening the file asks the file server. A marker this
+process cannot open is judged by its `stat()`. `cache:clear` and
+`bumpGeneration()` touch `generationFile` only.
+
+Code can name markers too: `Q_WebServer_Cache::addGenerationSource($callback)`
+registers a callback that is given `Q.web.cache` and returns a list of paths. It
+is asked when the cache starts and then at most once a minute, so a file named
+later (an application configured after the server started) is picked up without
+a restart; a callback that throws names nothing and is logged once. The
+Exponential Velocity distribution (`--distribution=vc`) registers one that reads
+the shared purge state from Exponential's HTTP cache contract
+(`httpcache.ini [HttpCacheSettings] SharedStateDir`, its `sharedDir`), so on an
+Exponential cluster nothing has to be configured.
+
 ---
 
 ### From the control panel
@@ -248,6 +284,7 @@ Every setting, with its default. All are under `Q.web.cache`.
 | `refreshHeader` | `"x-cache-refresh"` | A request header that renders and stores the page again. |
 | `honorRequestNoCache` | `false` | Send a request carrying `Cache-Control: no-cache` (or `Pragma: no-cache`) to the application instead of answering it from the cache; its answer is stored again. |
 | `generationFile` | `<dir>/.generation` | The generation marker. |
+| `generationFiles` | `[]` | Further markers, each like `generationFile`; the newest of them all is the generation. For a purge state several servers share. |
 | `pauseFile` | `""` (none) | While this file exists, neither this cache nor the application's cache answers and nothing is stored: every request goes to the application (a maintenance window, a database being rebuilt). Checked on every lookup and store. |
 | `apcu.enabled` | when APCu is usable | Keep small entries in APCu as well as on disk. Usable means `apcu_enabled()`, so `apc.enable_cli=1` under the CLI. `true` when it is not usable warns and stays off. |
 | `apcu.maxSize` | `65536` | Largest body, in bytes, kept in APCu. |

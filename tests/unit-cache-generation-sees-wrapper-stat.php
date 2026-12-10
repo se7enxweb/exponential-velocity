@@ -26,8 +26,8 @@ function check($what, $got, $want)
 }
 
 $cache = file_get_contents(__DIR__ . '/../src/Q/WebServer/Cache.php');
-check('Cache::generation() forgets the marker through a class that has forgetPath()',
-	preg_match('/(Q_WebServer_\w+)::forgetPath\(self::\$generationFile\)/', $cache, $m) === 1 && method_exists($m[1], 'forgetPath'), true);
+check('Cache::generation() forgets each marker (markerTime()) through a class that has forgetPath()',
+	preg_match('/function markerTime\(\$path\).*?(Q_WebServer_\w+)::forgetPath\(\$path\)/s', $cache, $m) === 1 && method_exists($m[1], 'forgetPath'), true);
 
 $dir = sys_get_temp_dir() . '/qbix-gen-stat-' . getmypid();
 @mkdir($dir, 0700, true);

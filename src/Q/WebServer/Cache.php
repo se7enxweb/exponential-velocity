@@ -198,34 +198,143 @@ class Q_WebServer_Cache
 	 */
 	static $generationFile = '';
 
-	/** @var int the marker's mtime as last read, 0 when there is none */
+	/**
+	 * Further markers, each with the same effect as generationFile: the newest
+	 * mtime of them all is the generation. Q.web.cache.generationFiles, plus
+	 * what the generation sources (addGenerationSource()) name.
+	 *
+	 * For a purge state that is not this server's own: several servers in a
+	 * cluster each keep their own entries, and an application that writes its
+	 * purges to a file every server sees (on a shared disk) can name that file
+	 * here, so a purge made on one server empties this cache on all of them.
+	 * @property $generationFiles
+	 */
+	static $generationFiles = array();
+
+	/** @var callable[] callbacks naming more markers, see addGenerationSource() */
+	private static $generationSources = array();
+
+	/** @var string[] the markers the sources named when last asked */
+	private static $sourceFiles = array();
+
+	/** @var int when the sources were last asked, -1: ask at the next read */
+	private static $sourcesChecked = -1;
+
+	/** Seconds between two questions to the sources: what they name changes with a deploy, not per request. */
+	const SOURCES_EVERY = 60;
+
+	/** @var int the newest mtime of the markers as last read, 0 when there is none */
 	private static $generation = 0;
 
 	/** @var int when the marker was last read */
 	private static $generationChecked = -1;
 
 	/**
-	 * The current generation: the marker's mtime, read at most once a second.
+	 * Name more generation markers from code: $callback(array $cacheConfig)
+	 * returns a list of file paths. It is asked when the cache starts and then
+	 * at most once a minute, so a path that appears later (an application
+	 * configured after the server started) is picked up without a restart. A
+	 * callback that throws names nothing and is logged once.
+	 * @method addGenerationSource
+	 * @static
+	 * @param {callable} $callback
+	 */
+	static function addGenerationSource($callback)
+	{
+		if (!is_callable($callback)) return;
+		self::$generationSources[] = $callback;
+		self::$sourcesChecked = -1;
+		self::$generationChecked = -1;
+	}
+
+	/** @var array callbacks that threw, logged once each */
+	private static $sourceErrors = array();
+
+	/** The markers the sources name now, asked again when they are due. */
+	private static function sourceFiles($now)
+	{
+		if (!self::$generationSources) return array();
+		if (self::$sourcesChecked >= 0 and $now - self::$sourcesChecked < self::SOURCES_EVERY) return self::$sourceFiles;
+		self::$sourcesChecked = $now;
+		$config = class_exists('Q_Config') ? Q_Config::get('Q', 'web', 'cache', array()) : array();
+		$files = array();
+		foreach (self::$generationSources as $i => $callback) {
+			try {
+				$named = call_user_func($callback, is_array($config) ? $config : array());
+			} catch (\Throwable $e) {
+				if (empty(self::$sourceErrors[$i])) {
+					self::$sourceErrors[$i] = true;
+					error_log('cache: a generation source failed: ' . $e->getMessage());
+				}
+				continue;
+			}
+			foreach ((array) $named as $file) {
+				if (is_string($file) and $file !== '') $files[] = $file;
+			}
+		}
+		return self::$sourceFiles = array_values(array_unique($files));
+	}
+
+	/**
+	 * Every marker in force: generationFile, generationFiles and the sources'.
+	 * @method generationMarkers
+	 * @static
+	 * @return {array}
+	 */
+	static function generationMarkers()
+	{
+		$files = self::$generationFile === '' ? array() : array(self::$generationFile);
+		foreach (self::$generationFiles as $file) $files[] = $file;
+		foreach (self::sourceFiles(time()) as $file) $files[] = $file;
+		return array_values(array_unique($files));
+	}
+
+	/**
+	 * A marker's mtime, 0 when it is missing. Read through an open handle, not
+	 * a bare stat: on a network disk (NFS) a stat is answered from the client's
+	 * attribute cache, which may keep the old time for up to a minute, while an
+	 * open revalidates it with the server (close-to-open consistency). So a
+	 * marker on a shared disk is seen within the second it is checked.
+	 */
+	private static function markerTime($path)
+	{
+		clearstatcache(true, $path);
+		// The server process has the compat file wrapper too (it warms up
+		// the application before forking workers), and the wrapper keeps
+		// its own memo of file stats that clearstatcache() in engine code
+		// does not reach. Read through it, a purge's new mtime stayed
+		// unseen until the memo was next forgotten: with four servers on
+		// one port, pages purged by a publish were served for ~4 s more.
+		if (class_exists('Q_WebServer_CompatFileWrapper', false)) Q_WebServer_CompatFileWrapper::forgetPath($path);
+		$handle = @fopen($path, 'rb');
+		if ($handle) {
+			$stat = @fstat($handle);
+			fclose($handle);
+			if (is_array($stat) and isset($stat['mtime'])) return (int) $stat['mtime'];
+		}
+		// Not readable by this process (a marker of another user): its stat still tells the time.
+		$mtime = @filemtime($path);
+		return $mtime === false ? 0 : (int) $mtime;
+	}
+
+	/**
+	 * The current generation: the newest mtime of the markers, read at most
+	 * once a second.
 	 * @method generation
 	 * @static
 	 * @return {integer}
 	 */
 	static function generation()
 	{
-		if (self::$generationFile === '') return 0;
+		if (self::$generationFile === '' and !self::$generationFiles and !self::$generationSources) return 0;
 		$now = time();
 		if ($now !== self::$generationChecked) {
 			self::$generationChecked = $now;
-			clearstatcache(true, self::$generationFile);
-			// The server process has the compat file wrapper too (it warms up
-			// the application before forking workers), and the wrapper keeps
-			// its own memo of file stats that clearstatcache() in engine code
-			// does not reach. Read through it, a purge's new mtime stayed
-			// unseen until the memo was next forgotten: with four servers on
-			// one port, pages purged by a publish were served for ~4 s more.
-			if (class_exists('Q_WebServer_CompatFileWrapper', false)) Q_WebServer_CompatFileWrapper::forgetPath(self::$generationFile);
-			$mtime = @filemtime(self::$generationFile);
-			self::$generation = $mtime === false ? 0 : (int) $mtime;
+			$generation = 0;
+			foreach (self::generationMarkers() as $path) {
+				$generation = max($generation, self::markerTime($path));
+			}
+			self::$generation = $generation;
 		}
 		return self::$generation;
 	}
@@ -313,7 +422,12 @@ class Q_WebServer_Cache
 		self::$dictionary = null;   // reloaded lazily
 		self::$generationFile = (string) Q::ifset($config, 'generationFile',
 			self::$dir ? self::$dir . DIRECTORY_SEPARATOR . '.generation' : '');
+		self::$generationFiles = array();
+		foreach ((array) Q::ifset($config, 'generationFiles', array()) as $file) {
+			if (is_string($file) and $file !== '') self::$generationFiles[] = $file;
+		}
 		self::$generationChecked = -1;
+		self::$sourcesChecked = -1;
 		self::forgetOnAccessListChange();
 	}
 

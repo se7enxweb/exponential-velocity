@@ -85,6 +85,13 @@ class Q_WebServer_Distribution_Vc
 			require_once __DIR__ . '/Vc/Shell.php';
 			Q_WebServer_Shell::addProvider(new Q_WebServer_Distribution_Vc_Shell());
 		}
+		// A cluster's shared purge state (Exponential's SharedStateDir) as a
+		// generation marker of the response cache: a purge on any server
+		// empties this server's copy too.
+		if (class_exists('Q_WebServer_Cache')) {
+			require_once __DIR__ . '/Vc/SharedPurge.php';
+			Q_WebServer_Cache::addGenerationSource(array('Q_WebServer_Distribution_Vc_SharedPurge', 'markers'));
+		}
 		// The application's own host map, for the panel's Domains view.
 		if (class_exists('Q_WebServer_DomainUsage')) {
 			require_once __DIR__ . '/Vc/HostMap.php';
