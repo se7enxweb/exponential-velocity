@@ -65,7 +65,9 @@ edited down to what a reader actually needs.
 
 ---
 
-## Unreleased
+## v0.0.4.91 — the node module: a URL prefix rendered by a server-side-rendering service, with the server's own pages as the fallback
+
+2026-12-10
 
 ### Added
 
@@ -74,6 +76,10 @@ edited down to what a reader actually needs.
 ### Fixed
 
 - **A relayed answer larger than 1 MB no longer spins the event loop while a slow client catches up.** `Q_WebServer_Upstream` stopped reading the upstream once 1 MB was waiting for the client but left its read watcher armed, so the loop woke for it again at once until the client had taken the data. The watcher is now put away and re-armed when the client has taken all but 256 KB. Hosts in `Q.webserver.upstreams` and the node module both relay through it.
+
+### Known issues
+
+- Released on local gates: GitHub-hosted runners were stalled for the account. Two failures there are older than this release and identical on v0.0.4.90: `tests/unit-portable-pool.php` ("a worker holds one socket": three sockets where one is expected), and `--app` mode against the Qbix Platform, where `tests/platform-compat.php` reports `Q_Utils::claimingKeyPair()`, `Q_Utils::jcsCanonicalize()` and `Q_Utils::derToRawP256()`, used by `src/Q/WebServer/Identity.php` but not defined by the Platform, so the server does not start in that mode.
 
 ---
 
