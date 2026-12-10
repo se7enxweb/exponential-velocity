@@ -57,6 +57,51 @@ check('the host\'s timeout wins, a prefix without slashes is read as /react/, a 
 Q_Config::set('Q', 'webserver', 'hosts', 'site.test', 'node', array('upstream' => '127.0.0.1:7390', 'prefix' => '/'));
 check('a prefix of / is refused (the whole site is not a prefix)', Q_WebServer_Node::target(req('GET', '/a')), null);
 
+Q_Config::set('Q', 'webserver', 'hosts', 'site.test', 'node', array('upstream' => '127.0.0.1:7390', 'prefix' => '/react/'));
+check('a GET with a body stays here', Q_WebServer_Node::target(req('GET', '/react/a', array('content-length' => '3'))), null);
+check('a GET with a chunked body stays here', Q_WebServer_Node::target(req('GET', '/react/a', array('transfer-encoding' => 'chunked'))), null);
+check('Content-Length: 0 still goes', Q_WebServer_Node::target(req('GET', '/react/a', array('content-length' => '0')))['host'] ?? null, 'site.test');
+foreach (array('/react/../admin', '/react/a/./b', '/react/%2e%2e/x', '/react/.%2E/x', '/react/a%2f..%2fb', '/react/a\\b', '/react/a%5cb', '/react/a%00b', '/react/x/..') as $p) {
+	check("a path with a dot segment, backslash or NUL stays here: $p", Q_WebServer_Node::target(req('GET', $p)), null);
+}
+check('a dotted name is not a dot segment', Q_WebServer_Node::target(req('GET', '/react/.well/a..b'))['host'] ?? null, 'site.test');
+check('credentials are not forwarded unless the host says so', array_intersect_key(Q_WebServer_Node::target(req('GET', '/react/a')), array('forwardCookies' => 1, 'forwardAuthorization' => 1)), array());
+
+// What the service is sent.
+function sent($headers, $direct = '203.0.113.9', $t = array())
+{
+	$raw = array();
+	foreach ($headers as $k => $v) $raw[] = "$k: $v";
+	$parsed = array('method' => 'GET', 'uri' => '/react/a?x=1', 'path' => '/react/a?x=1', 'rawHeaders' => $raw,
+		'headers' => array_change_key_case($headers, CASE_LOWER));
+	return Q_WebServer_Node::requestText($parsed, $direct, 'https', $t + array('host' => 'site.test'));
+}
+function has($text, $line) { return (bool) preg_match('/^' . preg_quote($line, '/') . '\r$/mi', $text); }
+function hasName($text, $name) { return (bool) preg_match('/^' . preg_quote($name, '/') . ':/mi', $text); }
+$h = array('Host' => 'site.test', 'Cookie' => 'sid=secret', 'Authorization' => 'Basic eDp5', 'Accept' => 'text/html',
+	'Connection' => 'keep-alive, X-Secret-Hop', 'X-Secret-Hop' => '1', 'Keep-Alive' => '5', 'TE' => 'trailers',
+	'Proxy-Authorization' => 'Basic eDp5', 'X-Forwarded-For' => '6.6.6.6', 'X-Forwarded-Host' => 'evil.test',
+	'X-Forwarded-Proto' => 'http', 'X-Real-IP' => '6.6.6.6', 'Forwarded' => 'for=6.6.6.6', 'X-Request-Id' => "abc\x01");
+$s = sent($h);
+check('request line', strtok($s, "\r\n"), 'GET /react/a?x=1 HTTP/1.1');
+check('Host and Accept are passed on', array(has($s, 'Host: site.test'), has($s, 'Accept: text/html')), array(true, true));
+check('Cookie and Authorization are not passed on by default', array(hasName($s, 'Cookie'), hasName($s, 'Authorization')), array(false, false));
+check('hop-by-hop headers and those Connection names are not passed on',
+	array(hasName($s, 'Keep-Alive'), hasName($s, 'TE'), hasName($s, 'X-Secret-Hop'), hasName($s, 'Proxy-Authorization'), has($s, 'Connection: close')),
+	array(false, false, false, false, true));
+check('X-Real-IP and Forwarded are not passed on', array(hasName($s, 'X-Real-IP'), hasName($s, 'Forwarded')), array(false, false));
+check('from an untrusted peer the X-Forwarded-For chain starts at the peer', has($s, 'X-Forwarded-For: 203.0.113.9'), true);
+check('X-Forwarded-Host is the Host, once', array(has($s, 'X-Forwarded-Host: site.test'), substr_count(strtolower($s), 'x-forwarded-host:')), array(true, 1));
+check('X-Forwarded-Proto is the server\'s, once', array(has($s, 'X-Forwarded-Proto: https'), substr_count(strtolower($s), 'x-forwarded-proto:')), array(true, 1));
+check('a request id that is not a plain token is replaced', (bool) preg_match('/^X-Request-Id: [0-9a-f]{32}\r$/m', $s), true);
+check('one request id', substr_count(strtolower($s), 'x-request-id:'), 1);
+$s = sent(array('Host' => 'site.test', 'X-Forwarded-For' => '198.51.100.7', 'X-Request-Id' => 'req-12345678'), '127.0.0.1');
+check('from a trusted proxy the chain is kept and the peer appended', has($s, 'X-Forwarded-For: 198.51.100.7, 127.0.0.1'), true);
+check('a plain-token request id is kept', has($s, 'X-Request-Id: req-12345678'), true);
+$s = sent($h, '203.0.113.9', array('forwardCookies' => true, 'forwardAuthorization' => true));
+check('forwardCookies and forwardAuthorization pass them on', array(has($s, 'Cookie: sid=secret'), has($s, 'Authorization: Basic eDp5')), array(true, true));
+check('...Proxy-Authorization never', hasName($s, 'Proxy-Authorization'), false);
+
 check('200 is an answer', Q_WebServer_Node::declines("HTTP/1.1 200 OK\r\nX-Exp-Render: react-ssr"), false);
 check('404 is an answer', Q_WebServer_Node::declines("HTTP/1.1 404 Not Found"), false);
 check('302 is an answer', Q_WebServer_Node::declines("HTTP/1.1 302 Found\r\nLocation: /x"), false);

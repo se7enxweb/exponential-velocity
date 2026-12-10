@@ -27,15 +27,23 @@
  * path starts with the prefix, the path does not end in a static file
  * extension ("static", a regex alternation; the service's own assets under
  * <prefix>_ssr/ always go) and the request does not carry
- * "X-Exp-SSR: off". It is sent with the request's own headers, X-Forwarded-For,
- * X-Forwarded-Proto, X-Forwarded-Host and an X-Request-Id (the request's own,
- * else a new one).
+ * "X-Exp-SSR: off"; a GET or HEAD with a body, and a path with dot segments
+ * (plain or percent-encoded), a backslash or a NUL, stay here too. It is sent
+ * (requestText()) with the request's own headers less the hop-by-hop ones,
+ * those the Connection header names, Cookie and Authorization (unless the
+ * host sets "forwardCookies" / "forwardAuthorization"), X-Real-IP and
+ * Forwarded; with X-Forwarded-For (the incoming chain only from a trusted
+ * proxy, Q.webserver.proxy.trusted), X-Forwarded-Proto, X-Forwarded-Host and
+ * an X-Request-Id (the request's own when it is a plain token, else a new one).
+ * The connect is asynchronous: the event loop never waits on the service.
  *
  * It is served here instead (replayed through the normal path, the same
  * connection kept alive as usual) when the service: refuses the connection or
  * does not connect within 2 seconds; has not sent its whole answer head within
  * "timeout" seconds; answers any 5xx; answers with "X-Exp-SSR: pass" or an
  * "X-Accel-Redirect" header (a page it declines); or closes before its head.
+ * An X-Accel-Redirect is never followed: its value is not read, the original
+ * request is simply served here, so a service cannot name a file to be sent.
  * Any other answer is passed to the client as it arrives, and the connection is
  * closed after it, as Q_WebServer_Upstream does. HTTP/2 requests are always
  * served here (the HTTP/2 path relays nothing).
@@ -78,15 +86,24 @@ class Q_WebServer_Node
 			or empty($cfg['prefix']) or !is_string($cfg['prefix'])) return null;
 		$prefix = '/' . trim($cfg['prefix'], '/') . '/';
 		if ($prefix === '//') return null;
+		// A GET or HEAD with a body is not one the service is asked: what it would be sent is not what came.
+		if (!empty($parsed['headers']['transfer-encoding'])
+			or (int) ($parsed['headers']['content-length'] ?? 0) > 0) return null;
 		$path = (string) ($parsed['path'] ?? '/');
 		if (($q = strpos($path, '?')) !== false) $path = substr($path, 0, $q);
 		if (strncmp($path, $prefix, strlen($prefix)) !== 0) return null;
+		// Dot segments (plain or encoded), backslashes and NUL: never past the prefix to the service; the server's own checks judge them.
+		if (preg_match('#(?:^|/|%2f)(?:\.|%2e){1,2}(?:/|%2f|$)|\\\\|%5c|%00|\x00#i', $path)) return null;
 		$static = (string) Q_Config::get('Q', 'webserver', 'node', 'static', self::STATIC_EXT);
 		// The service's own assets (its browser bundle under <prefix>_ssr/) are only the service's, whatever they end in.
 		if ($static !== '' and strncmp($path, $prefix . '_ssr/', strlen($prefix) + 5) !== 0
 			and preg_match('/\.(?:' . $static . ')$/i', $path)) return null;
 		$timeout = (float) ($cfg['timeout'] ?? Q_Config::get('Q', 'webserver', 'node', 'timeout', 5));
-		return array('address' => Q_WebServer_Upstream::address($cfg['upstream']), 'timeout' => max(0.2, $timeout), 'host' => $host);
+		$t = array('address' => Q_WebServer_Upstream::address($cfg['upstream']), 'timeout' => max(0.2, $timeout), 'host' => $host);
+		// Credentials reach the service only when the host says so.
+		if (!empty($cfg['forwardCookies'])) $t['forwardCookies'] = true;
+		if (!empty($cfg['forwardAuthorization'])) $t['forwardAuthorization'] = true;
+		return $t;
 	}
 
 	/**
@@ -120,26 +137,33 @@ class Q_WebServer_Node
 	{
 		$key = (int) $client;
 		$errno = $errstr = null;
-		$up = @stream_socket_client($t['address'], $errno, $errstr, min(2.0, (float) $t['timeout']), STREAM_CLIENT_CONNECT);
+		// Never a blocking connect: this runs in the event loop every client shares.
+		$up = @stream_socket_client($t['address'], $errno, $errstr, 0, STREAM_CLIENT_CONNECT | STREAM_CLIENT_ASYNC_CONNECT);
 		if (!is_resource($up)) {
 			self::fellBack($t, "unreachable: $errstr");
 			$fallback();
 			return;
 		}
-		$direct = Q_WebServer_Pool::peerAddressOf($client, false);
+		$direct = (string) Q_WebServer_Pool::peerAddressOf($client, false);
 		$meta = @stream_get_meta_data($client);
 		$tls = !empty($meta['crypto']);
 		$proto = class_exists('Q_WebServer_Proxy', false) ? Q_WebServer_Proxy::clientProto($direct, $parsed['headers'], $tls)
 			: ($tls ? 'https' : 'http');
-		$extra = isset($parsed['headers']['x-request-id']) ? array() : array('X-Request-Id: ' . bin2hex(random_bytes(16)));
 		stream_set_blocking($up, false);
 		self::$pending[$key] = array(
 			'client' => $client, 'up' => $up, 'fallback' => $fallback, 't' => $t, 'head' => '', 'w' => array(),
-			'toUp' => Q_WebServer_Upstream::requestText($parsed, (string) $direct, $proto, $extra),
+			'toUp' => self::requestText($parsed, $direct, $proto, $t), 'connected' => false,
 			'started' => microtime(true),
 		);
 		self::$pending[$key]['w']['upW'] = Q_Evented::onWritable($up, function () use ($key) { self::write($key); });
 		self::$pending[$key]['w']['upR'] = Q_Evented::onReadable($up, function () use ($key) { self::read($key); });
+		$connect = min(2.0, (float) $t['timeout']);
+		self::$pending[$key]['w']['c'] = Q_Evented::delay($connect, function () use ($key, $connect) {
+			if (isset(self::$pending[$key])) {
+				unset(self::$pending[$key]['w']['c']);
+				if (!self::$pending[$key]['connected']) self::giveBack($key, "no connection within $connect s");
+			}
+		});
 		self::$pending[$key]['w']['t'] = Q_Evented::delay((float) $t['timeout'], function () use ($key) {
 			if (isset(self::$pending[$key])) {
 				unset(self::$pending[$key]['w']['t']);
@@ -148,13 +172,64 @@ class Q_WebServer_Node
 		});
 	}
 
+	/**
+	 * The request as the service gets it: Q_WebServer_Upstream::requestText()
+	 * (hop-by-hop headers dropped, X-Forwarded-For/-Proto/-Host set by this
+	 * server) of the request with Cookie and Authorization taken out unless the
+	 * host forwards them, headers the Connection header names taken out, an
+	 * X-Forwarded-For chain kept only from a trusted proxy, X-Real-IP and
+	 * Forwarded never passed on, and a request id that is safe to log.
+	 * @method requestText
+	 * @static
+	 * @param {array} $parsed
+	 * @param {string} $direct the peer address
+	 * @param {string} $proto
+	 * @param {array} $t target()'s result
+	 * @return {string}
+	 */
+	static function requestText($parsed, $direct, $proto, $t)
+	{
+		$drop = array('x-real-ip' => 1, 'forwarded' => 1, 'x-request-id' => 1);
+		if (empty($t['forwardCookies'])) $drop['cookie'] = 1;
+		if (empty($t['forwardAuthorization'])) $drop['authorization'] = 1;
+		foreach (explode(',', strtolower((string) ($parsed['headers']['connection'] ?? ''))) as $tok) {
+			if (($tok = trim($tok)) !== '' and $tok !== 'close' and $tok !== 'keep-alive') $drop[$tok] = 1;
+		}
+		if (!(class_exists('Q_WebServer_Proxy') and Q_WebServer_Proxy::isTrusted($direct))) $drop['x-forwarded-for'] = 1;
+		$lines = isset($parsed['rawHeaders']) && $parsed['rawHeaders'] ? (array) $parsed['rawHeaders'] : array();
+		if (!$lines) {
+			foreach ((array) ($parsed['headers'] ?? array()) as $k => $v) {
+				if (is_string($k) and $k !== '' and $k[0] !== '_' and is_scalar($v)) $lines[] = "$k: $v";
+			}
+		}
+		$keep = array();
+		foreach ($lines as $line) {
+			$c = strpos($line, ':');
+			if ($c === false) continue;
+			if (isset($drop[strtolower(trim(substr($line, 0, $c)))])) continue;
+			$keep[] = $line;
+		}
+		$parsed['rawHeaders'] = $keep ? $keep : array('Host: ' . ($parsed['headers']['host'] ?? ''));
+		$rid = trim((string) ($parsed['headers']['x-request-id'] ?? ''));
+		if (!preg_match('/^[A-Za-z0-9._:-]{8,128}$/', $rid)) $rid = bin2hex(random_bytes(16));
+		return Q_WebServer_Upstream::requestText($parsed, $direct, $proto, array('X-Request-Id: ' . $rid));
+	}
+
 	static function write($key)
 	{
 		if (!isset(self::$pending[$key])) return;
 		$r =& self::$pending[$key];
+		if (!$r['connected']) {
+			// Writable after an asynchronous connect: connected, or refused (no peer name then).
+			if (@stream_socket_get_name($r['up'], true) === false and strncmp($r['t']['address'], 'unix:', 5) !== 0) {
+				self::giveBack($key, 'connection refused');
+				return;
+			}
+			$r['connected'] = true;
+		}
 		if ($r['toUp'] !== '') {
 			$n = @fwrite($r['up'], $r['toUp']);
-			if ($n === false) { self::giveBack($key, 'write failed'); return; }
+			if ($n === false or ($n === 0 and feof($r['up']))) { self::giveBack($key, 'write failed'); return; }
 			$r['toUp'] = (string) substr($r['toUp'], $n);
 		}
 		if ($r['toUp'] === '' and isset($r['w']['upW'])) {
