@@ -73,6 +73,20 @@ edited down to what a reader actually needs.
 
 ---
 
+## v0.0.4.90 — SOAP and WebDAV entry scripts run, in a process of their own
+
+2026-12-10
+
+### Fixed
+
+- **A listed script reached through a symbolic link runs.** `Q.webserver.scripts` was compared with the file the link leads to, so in a document root made of links into another installation (Exponential sites that share one copy of the sources: `soap.php -> ../projects/soap.php`) no listed script but the front controller ever ran: a SOAP POST to `soap.php` was answered by `index.php` with "kernel (20)". A script is now judged by the name the request gave it, as Apache judges it, when that name lies under the root, has no dot segments and leads to the same file; whether the file may run at all stays `followSymlinks`' question. Test: `tests/unit-fresh-process.php`.
+
+### Added
+
+- **Entry scripts in a fresh process** (`Q.webserver.freshProcess.scripts`). A script listed there runs as PHP-FPM would run it: in a process of its own, by `php-cgi` of the server's own build (beside `PHP_BINARY`; `freshProcess.binary` names another), started by the worker as the worker's user, in the script's directory, with the request's CGI variables, its body on standard input (`php://input`) and the server's settings that bound a script (`open_basedir`, `memory_limit`, the error log, the session store ...; `freshProcess.ini` adds more). Its status, headers and each cookie are the response; `freshProcess.timeout` (else `requestTimeout` less a second) bounds it. Every method is passed on, WebDAV's `PROPFIND`, `PROPPATCH`, `MKCOL`, `COPY`, `MOVE`, `LOCK` and `UNLOCK` included. For scripts not written for a warm process: Exponential's SOAP and WebDAV servers declare at the top level functions the kernel the warm-up loaded declares too, and ended at their first line with "Cannot redeclare function eZUpdateDebugSettings()". The `exponential` preset lists `index_soap.php`, `soap.php`, `index_webdav.php` and `webdav.php` there, and adds them and `index_image.php` to its entry scripts, where the configuration names no lists of its own. See [docs/configuration.md](docs/configuration.md#entry-scripts-in-a-fresh-process). Tests: `tests/unit-fresh-process.php`, `tests/unit-fresh-process-scripts.php` (a SOAP-like POST three times and every WebDAV method through a document root of links, with a warm-up declaring the same function, in both worker modes).
+
+---
+
 ## v0.0.4.89 — a start never walks an application's cache
 
 2026-12-03

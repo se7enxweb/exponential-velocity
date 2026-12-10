@@ -1566,6 +1566,26 @@ class Q_WebServer_Pool
 			require_once __DIR__ . '/State.php';
 		}
 
+		// An entry script listed in Q.webserver.freshProcess.scripts runs in a
+		// process of its own, as PHP-FPM would run it, and never in this one:
+		// it was not written for a process that already holds the application
+		// (Exponential's SOAP and WebDAV servers redeclare functions the
+		// kernel declares). Nothing of this worker's state is touched.
+		if (!class_exists('Q_WebServer_FreshProcess', false) and is_file(__DIR__ . '/FreshProcess.php')) {
+			require_once __DIR__ . '/FreshProcess.php';
+		}
+		if (class_exists('Q_WebServer_FreshProcess', false)
+			and Q_WebServer_FreshProcess::wants($req['scriptName'] ?? '')) {
+			if (!empty($req['bodyB64'])) $req['body'] = base64_decode($req['bodyB64']);
+			$fresh = Q_WebServer_FreshProcess::run($req);
+			if ($fresh !== null) {
+				self::$responseStreamed = false;
+				return array('status' => $fresh['status'], 'body' => $fresh['body'],
+					'headers' => $fresh['headers'], 'cookies' => $fresh['cookies'],
+					'recycle' => '', 'streamed' => false);
+			}
+		}
+
 		// ── Reset ALL superglobals to prevent cross-request leaks ──
 		// $_SERVER: strip all HTTP_* headers and app-injected keys from
 		// the previous request, then repopulate from this request only.

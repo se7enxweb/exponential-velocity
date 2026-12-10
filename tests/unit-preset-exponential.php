@@ -50,9 +50,13 @@ $static = Q_Config::get('Q', 'web', 'static', 'paths', null);
 check('the static paths reached Q.web.static.paths as a list', is_array($static) && count($static) === 1, true);
 check('the private _unlessSet key did not leak into Q.compat',
 	Q_Config::get('Q', 'compat', '_unlessSet', 'absent'), 'absent');
-check('only the front controllers run',
+check('only the kernel\'s entry scripts run',
 	Q_Config::get('Q', 'webserver', 'scripts', null),
-	array('/index.php', '/index_rest.php', '/index_treemenu.php'));
+	array('/index.php', '/index_rest.php', '/index_treemenu.php', '/index_image.php',
+		'/index_soap.php', '/soap.php', '/index_webdav.php', '/webdav.php'));
+check('the SOAP and WebDAV servers run in a fresh process',
+	Q_Config::get('Q', 'webserver', 'freshProcess', 'scripts', null),
+	array('/index_soap.php', '/soap.php', '/index_webdav.php', '/webdav.php'));
 check('/api/ goes to index_rest.php',
 	Q_Config::get('Q', 'webserver', 'frontControllers', array())['^/(api/|index_rest\.php)'] ?? null,
 	'index_rest.php');
