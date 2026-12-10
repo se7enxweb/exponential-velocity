@@ -63,6 +63,11 @@ foreach (build_phar_programs() as $__f) {
 foreach (array('build/extensions.json', 'build/extensions.schema.json') as $__f) {
 	if (is_file(__DIR__ . '/' . $__f)) $phar->addFile(__DIR__ . '/' . $__f, $__f);
 }
+// The modules the engine ships (mods-available/node.conf): `qbixctl mod:enable <name>`
+// installs one from here into a tree that has none, run from the phar too.
+foreach ((array) glob(__DIR__ . '/packaging/etc/qbix/mods-available/*.conf') as $__f) {
+	$phar->addFile($__f, 'packaging/etc/qbix/mods-available/' . basename($__f));
+}
 // Which distribution of the engine this is (see qbixserver.php, --distribution).
 if (is_file(__DIR__ . '/DISTRIBUTION')) $phar->addFile(__DIR__ . '/DISTRIBUTION', 'DISTRIBUTION');
 
