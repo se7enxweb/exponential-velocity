@@ -79,6 +79,7 @@ Create `config/server.json` next to your `web/` directory, or pass `--config=pat
 | `webserver.scripts` | (all) | Scripts that run when asked for by name, relative to the root (`["/index.php"]`). Any other `.php` goes to the front controller. See [Only the entry points run](#only-the-entry-points-run) |
 | `web.static.paths` | (all) | Patterns on a file's path below the root; only a matching file is sent as it is, any other goes to the front controller. See [Only the entry points run](#only-the-entry-points-run) |
 | `webserver.frontControllers` | `{}` | Path patterns to scripts, checked in order (`{"^/api/": "index_rest.php"}`); anything else goes to `index.php` |
+| `webserver.freshProcess.scripts` | `[]` | Entry scripts that run in a fresh PHP process (php-cgi of the server's own build, as the worker's user) instead of the warm worker: scripts written for a process of their own, such as Exponential's SOAP and WebDAV servers. Also `.binary`, `.timeout`, `.ini`. See [Entry scripts in a fresh process](#entry-scripts-in-a-fresh-process) |
 | `webserver.zygote` | `true` | Fork workers started after the pool from a zygote -- a process forked before the first connection was accepted -- so a worker forked under load inherits no visitor's connection. Needs the `sockets` extension (SCM_RIGHTS), `pcntl` and `posix`; ignored without them, and if the zygote fails the pool forks from the server as before. Set `false` to always fork from the server (the behavior before it existed). See [workers.md](workers.md#forking-from-a-zygote) |
 | `webserver.workers` | (auto) | Size of the worker pool, forked or portable, when `--workers` is not given; unset or 0 sizes it automatically. See [workers.md](workers.md#how-many-workers) |
 | `webserver.poolMode` | `"auto"` | `fork`, `portable` (workers started with `proc_open`, as on Windows) or `auto`; `--pool-mode`, `QBIX_POOL_MODE`. See [windows.md](windows.md#the-portable-pool) |
@@ -340,6 +341,74 @@ A few things to know when setting them:
   for a path answer as before. Any other file under `/.well-known/` is a file
   like the rest, so list `^/\.well-known/` if you serve one.
 
+A script is judged by the name the request gave it, as Apache judges it: in a
+document root made of links into another directory (`soap.php ->
+../install/soap.php`, an installation that shares its sources), a listed name
+runs although the file it leads to lies outside the root. Whether a file
+outside the root may run at all is `webserver.followSymlinks`' question (or
+the host's own `followSymlinks`).
+
+### Entry scripts in a fresh process
+
+A pooled worker includes the script it is handed into a process that is
+already warm: the warm-up (`webserver.warmup`) loaded the application, and
+everything a request leaves behind is put back before the next. The front
+controller is written for that. Some other entry scripts are not: they
+declare at the top level a function the warm-up has declared already, or
+rely on starting from nothing. Exponential's SOAP and WebDAV servers
+(`index_soap.php`, `index_webdav.php`, and their old names `soap.php` and
+`webdav.php`) end at their first line in a warm worker with "Cannot
+redeclare function eZUpdateDebugSettings()".
+
+List them in `webserver.freshProcess.scripts` and each runs as PHP-FPM
+would run it, in a process of its own:
+
+```json
+{
+    "Q": {
+        "webserver": {
+            "scripts": ["/index.php", "/index_soap.php", "/soap.php", "/index_webdav.php", "/webdav.php"],
+            "freshProcess": {
+                "scripts": ["/index_soap.php", "/soap.php", "/index_webdav.php", "/webdav.php"]
+            }
+        }
+    }
+}
+```
+
+- **What runs it:** `php-cgi` beside the PHP that runs the server
+  (`PHP_BINARY`'s directory), so the same version and extensions; never one
+  from `PATH`. `freshProcess.binary` names another. Without one the script
+  runs in the worker as before, and the log says so once.
+- **Who and where:** started by the worker, so as the worker's user (a host
+  in a pool of its own user runs it as that user), in the script's
+  directory, while the server's event loop goes on serving.
+- **What it gets:** the CGI variables of the request (`SCRIPT_FILENAME`,
+  `SCRIPT_NAME`, `PATH_INFO`, `PHP_SELF`, `REQUEST_URI`, `HTTPS`, the
+  `HTTP_*` headers, `CONTENT_TYPE`, `CONTENT_LENGTH`, `PHP_AUTH_USER`), the
+  body on standard input (`php://input`: a SOAP envelope, a WebDAV `PUT`),
+  and the server's settings that decide what a script may do
+  (`open_basedir`, `memory_limit`, the error log, the session store, upload
+  limits ...; `freshProcess.ini` adds more by name). Every method is passed
+  on: `POST`, `PUT`, `DELETE`, `OPTIONS`, and WebDAV's `PROPFIND`,
+  `PROPPATCH`, `MKCOL`, `COPY`, `MOVE`, `LOCK`, `UNLOCK`.
+- **What comes back:** its status (`Status:`, a `Location` without one is
+  302), its headers, each `Set-Cookie` as its own line, and its body.
+- **How long:** `freshProcess.timeout`, else a second less than
+  `webserver.requestTimeout`; past it the process is stopped and the answer
+  is 504.
+- **Still listed:** `webserver.scripts` decides first whether a script may
+  run at all; `freshProcess` only decides where.
+
+Why php-cgi and not a fork of the worker or the site's PHP-FPM: a fork
+inherits exactly the state that breaks these scripts; a PHP-FPM pool is not
+there for every site the server runs, and where it is it may be another PHP
+version, user or set of settings. It costs a PHP start per request (some
+tens of milliseconds), which suits entry points that are called now and then
+and not the pages; the front controller keeps its warm worker. The
+`exponential` preset lists these four scripts where the configuration names
+no list of its own.
+
 ### CGI carveout mode — legacy PHP compatibility
 
 Scripts matching `Q.webserver.cgi.patterns` run via `php-cgi` subprocess instead of fork. Native `header()`, `setcookie()`, `session_start()` all work — full compatibility with WordPress, Laravel, or any PHP code that calls `header()` directly.
@@ -386,7 +455,7 @@ php sbin/qbixserver.phar --root=.      --preset=exponential
 | `symfony` | `index.php` | 60s execution, 256M |
 | `wordpress` | `index.php` | 64M uploads, 300s execution |
 | `drupal` | `index.php` | `?q=` query rewriting, 32M uploads |
-| `exponential` | `index.php` | 64M uploads, 300s execution; source-code transform kept ON; the eZ type registries kept across requests (`keepGlobals`); the entry points and static paths of its `.htaccess` (`webserver.scripts`, `webserver.frontControllers`, `web.static.paths`) where the configuration names none — see below |
+| `exponential` | `index.php` | 64M uploads, 300s execution; source-code transform kept ON; the eZ type registries kept across requests (`keepGlobals`); the kernel's entry scripts and the static paths of its `.htaccess` (`webserver.scripts`, `webserver.frontControllers`, `web.static.paths`), and its SOAP and WebDAV servers in a fresh process (`webserver.freshProcess.scripts`), where the configuration names none — see below |
 
 `exponential` is the one that carries settings a modern framework does not need
 and would otherwise be found the hard way: its kernel calls `header()` and

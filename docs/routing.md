@@ -93,9 +93,10 @@ Existing files take priority. Routing only activates when `Q.routes` is configur
 
 Before any of this, a host's own access control and URL rules (`Q.webserver.hosts.<host>.access`, `.rewrite`, `.serverRewrite`, written from its `.htaccess` by the tool that sets the host up) are applied, for every request of that host; see [multiuser.md](multiuser.md) and [migrate-apache.md](migrate-apache.md).
 
-Three settings narrow what counts as a file or script:
+These settings narrow what counts as a file or script, and where a script runs:
 
-- **`Q.webserver.scripts`** lists the scripts that may run when asked for by name (`["/index.php"]`). Unset, every `.php` file inside the document root may. Set, any other script is treated as though it were not there and the request goes to the front controller.
+- **`Q.webserver.scripts`** lists the scripts that may run when asked for by name (`["/index.php"]`). Unset, every `.php` file inside the document root may. Set, any other script is treated as though it were not there and the request goes to the front controller. A script is judged by the name the request gave it, so a document root of links into another directory runs the scripts it lists.
+- **`Q.webserver.freshProcess.scripts`** lists entry scripts that run in a fresh PHP process instead of the warm worker (Exponential's SOAP and WebDAV servers); see [configuration.md](configuration.md#entry-scripts-in-a-fresh-process).
 - **`Q.web.static.paths`** does the same for static files; see [static-files.md](static-files.md#which-paths-are-files-qwebstaticpaths).
 - **`Q.webserver.frontControllers`** maps patterns on the path to scripts, checked in order (`{"^/api/": "index_rest.php"}`); the first whose script exists wins, otherwise `index.php`. This is decided by the server, because a pooled worker runs the script it is handed and an `.htaccess` rule naming another script is not consulted on that path.
 

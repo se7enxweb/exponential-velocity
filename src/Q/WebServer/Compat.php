@@ -3361,7 +3361,18 @@ class Q_WebServer_Compat
 						. '|var/storage/packages/.+\.(png|jpe?g|gif|webp)$'
 						. '|favicon\.ico$|design/standard/images/favicon\.ico$|robots\.txt$|sw\.js$|w3c/p3p\.xml$)',
 					),
-					'webserver.scripts' => array('/index.php', '/index_rest.php', '/index_treemenu.php'),
+					// The kernel's entry scripts. SOAP and WebDAV answer only when
+					// their settings switch them on (soap.ini EnableSOAP, webdav.ini
+					// EnableWebDAV); soap.php and webdav.php are their old names,
+					// kept as forwarders.
+					'webserver.scripts' => array('/index.php', '/index_rest.php', '/index_treemenu.php',
+						'/index_image.php', '/index_soap.php', '/soap.php', '/index_webdav.php', '/webdav.php'),
+					// The SOAP and WebDAV servers declare at the top level functions the
+					// kernel loaded by the warm-up declares too ("Cannot redeclare
+					// eZUpdateDebugSettings()"): each runs in a process of its own,
+					// as under PHP-FPM (Q_WebServer_FreshProcess).
+					'webserver.freshProcess.scripts' => array('/index_soap.php', '/soap.php',
+						'/index_webdav.php', '/webdav.php'),
 					'webserver.frontControllers' => array(
 						'^/(api/|index_rest\.php)' => 'index_rest.php',
 						'^/([^/]+/)?content/treemenu' => 'index_treemenu.php',

@@ -1625,12 +1625,23 @@ class Q_WebServer
 	 * scripts also exposes every library, installer and command-line tool it
 	 * ships, each of which runs when its path is requested.
 	 *
+	 * Judged by the name the script has under the root, as Apache's rules
+	 * judge it, not by the file a link leads to. A document root of links
+	 * into another installation (an Exponential site sharing its sources:
+	 * soap.php -> ../projects/soap.php) resolves every script outside the
+	 * root; judged by the resolved path no listed script was runnable, and
+	 * each went to the front controller instead (a SOAP POST to soap.php
+	 * answered by index.php with "kernel (20)"). Whether the file a link
+	 * leads to may be run at all is insideRoot()'s question, asked of every
+	 * script before it runs.
+	 *
 	 * @method scriptRunnable
 	 * @static
 	 * @param {string} $fsPath
+	 * @param {string} [$requestPath] The path the request named, when $fsPath may be a resolved one
 	 * @return {boolean}
 	 */
-	static function scriptRunnable($fsPath)
+	static function scriptRunnable($fsPath, $requestPath = null)
 	{
 		$list = Q_Config::get('Q', 'webserver', 'scripts', null);
 		if (!is_array($list)) return true;
@@ -1647,6 +1658,7 @@ class Q_WebServer
 				break;
 			}
 		}
+		if ($relative === null) $relative = self::namedRelative($file, $requestPath);
 		if ($relative === null) return false;
 		foreach ($list as $script) {
 			if ('/' . ltrim(str_replace('\\', '/', (string) $script), '/') === $relative) {
@@ -1654,6 +1666,47 @@ class Q_WebServer
 			}
 		}
 		return false;
+	}
+
+	/**
+	 * The path under the document root ("/soap.php") by which a request
+	 * reached a script that resolved outside it, or null.
+	 *
+	 * The name is the one the request gave ($requestPath), else the one
+	 * resolveStatic() remembers having resolved; either counts only when it
+	 * lies under the current root, has no dot segments and resolves to the
+	 * very same file. resolveStatic()'s memory is keyed by the resolved file,
+	 * which two hosts linking to one installation share, hence the check of
+	 * the root.
+	 *
+	 * @method namedRelative
+	 * @static
+	 * @param {string} $file The resolved path, with forward slashes
+	 * @param {string|null} $requestPath
+	 * @return {string|null}
+	 */
+	static function namedRelative($file, $requestPath = null)
+	{
+		$real = @realpath($file);
+		if ($real === false) return null;
+		$names = array();
+		if (is_string($requestPath) and $requestPath !== '') {
+			$names[] = rtrim((string) self::$rootDir, '/\\') . '/' . ltrim(str_replace('\\', '/', $requestPath), '/');
+		}
+		if (isset(self::$resolvedFrom[$file])) $names[] = self::$resolvedFrom[$file];
+		if (isset(self::$resolvedFrom[$real])) $names[] = self::$resolvedFrom[$real];
+		$root = rtrim(str_replace('\\', '/', (string) self::$rootDir), '/');
+		if ($root === '') return null;
+		foreach ($names as $name) {
+			$name = str_replace('\\', '/', (string) $name);
+			if (strpos($name, "\0") !== false) continue;
+			if (strncmp($name, $root . '/', strlen($root) + 1) !== 0) continue;
+			$relative = substr($name, strlen($root));
+			if (preg_match('#(^|/)\.\.?(/|$)#', $relative)) continue;
+			if (@realpath($name) !== $real) continue;
+			return $relative;
+		}
+		return null;
 	}
 
 	/**
@@ -1845,7 +1898,7 @@ class Q_WebServer
 		// create one file into being able to run code from outside the site
 		// altogether, which is a long way past serving a file one should not.
 		if (is_file($fsPath) and strtolower(pathinfo($fsPath, PATHINFO_EXTENSION)) === 'php'
-			and self::scriptRunnable($fsPath)) {
+			and self::scriptRunnable($fsPath, $path)) {
 			return self::insideRoot($fsPath) ? $fsPath : null;
 		}
 
@@ -3689,7 +3742,7 @@ class Q_WebServer
 		$ext = strtolower(pathinfo($fsPath ? $fsPath : $path, PATHINFO_EXTENSION));
 		if ($fsPath && is_file($fsPath)) {
 
-			if ($ext === 'php' && self::scriptRunnable($fsPath)) {
+			if ($ext === 'php' && self::scriptRunnable($fsPath, $path)) {
 				// A link named *.php can point anywhere the server user can
 				// read, and running it turns the ability to create one file
 				// into the ability to run code from outside the site. The
@@ -4490,7 +4543,7 @@ class Q_WebServer
 
 			// PHP scripts → worker pool or in-process; one not listed in
 			// Q.webserver.scripts goes to the front controller below.
-			if ($ext === 'php' && self::scriptRunnable($fsPath)) {
+			if ($ext === 'php' && self::scriptRunnable($fsPath, $path)) {
 				return self::handlePhp($client, $parsed, $fsPath);
 			}
 
@@ -6183,6 +6236,37 @@ WORKER;
 			}
 		}
 		$scriptPath = $parsed['_scriptPath'] ?? self::$rootDir . 'index.php';
+
+		// An entry script listed in Q.webserver.freshProcess.scripts runs in a
+		// process of its own, as in a pooled worker (Q_WebServer_FreshProcess).
+		if (!class_exists('Q_WebServer_FreshProcess', false) and is_file(__DIR__ . '/WebServer/FreshProcess.php')) {
+			require_once __DIR__ . '/WebServer/FreshProcess.php';
+		}
+		$freshRoot = rtrim(str_replace('\\', '/', (string) self::$rootDir), '/');
+		$freshFile = str_replace('\\', '/', (string) $scriptPath);
+		$freshName = ($freshRoot !== '' and strncmp($freshFile, $freshRoot . '/', strlen($freshRoot) + 1) === 0)
+			? substr($freshFile, strlen($freshRoot)) : '/' . basename($freshFile);
+		if (class_exists('Q_WebServer_FreshProcess', false) and Q_WebServer_FreshProcess::wants($freshName)) {
+			$freshHttps = Q_WebServer_Proxy::isHttps($parsed, self::connectionIsTls($parsed));
+			$freshPort = preg_match('/:(\d+)$/', (string) ($parsed['headers']['host'] ?? ''), $freshM)
+				? $freshM[1] : ($freshHttps ? '443' : '80');
+			$fresh = Q_WebServer_FreshProcess::run(array(
+				'method' => $parsed['method'], 'uri' => $parsed['uri'], 'query' => $parsed['query'] ?? '',
+				'headers' => $parsed['headers'] ?? array(), 'body' => (string) ($parsed['body'] ?? ''),
+				'scriptFilename' => $scriptPath, 'scriptName' => $freshName,
+				'pathInfo' => isset($parsed['_pathInfo']) ? (string) $parsed['_pathInfo'] : '',
+				'documentRoot' => $freshRoot,
+				'serverPort' => $freshPort,
+				'remoteAddr' => (string) ($parsed['_remoteAddr'] ?? $parsed['clientIp'] ?? '127.0.0.1'),
+				'remotePort' => (int) ($parsed['_remotePort'] ?? 0),
+				'https' => $freshHttps,
+			));
+			if ($fresh !== null) {
+				$fresh['_method'] = $parsed['method'];
+				return $fresh;
+			}
+		}
+
 		$host = $parsed['headers']['host'] ?? 'localhost';
 		$hostParts = explode(':', $host);
 
