@@ -173,6 +173,25 @@ See [deploy.md](deploy.md) for what those two do and the order to set them up in
 
 Each host's files rotate, archive and prune on the same terms as the server's own, and the dashboard's log viewer takes `?host=` to show one of them.
 
+#### Server-side rendering a prefix (`node`)
+
+A host can send GET and HEAD under one URL prefix to a server-side-rendering
+service (Node.js) first, and serve the request itself whenever the service is
+down, slow, answers a 5xx or declines the page (`X-Exp-SSR: pass`). Switched on
+by the node module (`qbixctl mod:enable node`), configured per host:
+
+```json
+"example.com": {
+    "root": "/var/www/example.com",
+    "node": { "upstream": "127.0.0.1:7390", "prefix": "/react/", "timeout": 5,
+              "forwardCookies": false, "forwardAuthorization": false }
+}
+```
+
+`Cookie` and `Authorization` reach the service only when the host forwards
+them. Every key, what is sent and every fallback: [node.md](node.md); a
+walk-through: [node-guide.md](node-guide.md).
+
 ### HTTPS
 
 `Q.web.https` chooses where the certificate comes from — your own files, an
