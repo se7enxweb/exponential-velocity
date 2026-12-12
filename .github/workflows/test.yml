@@ -103,6 +103,9 @@ jobs:
       - name: Parent without a time limit
         run: bash tests/parent-time-limit.sh
 
+      - name: Opcode cache sweep
+        run: bash tests/opcache-sweep.sh
+
       - name: Content-Type on PHP responses
         run: bash tests/content-type.sh
 

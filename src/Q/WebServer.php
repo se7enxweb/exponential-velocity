@@ -2496,6 +2496,14 @@ class Q_WebServer
 			}
 		});
 
+		// The opcode cache's timestamp checks for the workers, which with
+		// opcache.revalidate_freq above 0 never look at a file again (their
+		// request time is when they started). See Q_WebServer_OpcacheSweep.
+		if (!class_exists('Q_WebServer_OpcacheSweep', false)) {
+			require_once __DIR__ . '/WebServer/OpcacheSweep.php';
+		}
+		Q_WebServer_OpcacheSweep::install();
+
 		// Request timeout — kill workers that exceed the configured limit
 		$timeout = Q_Config::get('Q', 'webserver', 'requestTimeout', 30);
 		if ($timeout > 0) {

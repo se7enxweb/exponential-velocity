@@ -74,6 +74,12 @@ edited down to what a reader actually needs.
   Requests keep their limit, `requestTimeout`, enforced by the parent on the
   wall clock; an application's `ini_get('max_execution_time')` still reports
   the value the server was started with. Test: `tests/parent-time-limit.sh`.
+- Fixed: with `opcache.revalidate_freq` above 0 in uopz mode or without the
+  compat layer, a PHP file rewritten while the server ran (an expiry list, a
+  compiled template) kept its first compile in every worker until a restart.
+  The server now checks the scripts the opcode cache holds every
+  `Q.webserver.opcacheSweep` seconds (default: `revalidate_freq`) and drops
+  the compile of each changed one. Test: `tests/opcache-sweep.sh`.
 
 ## v0.0.4.92 — a purge on one server of a cluster empties every server's response cache
 
