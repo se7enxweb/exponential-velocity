@@ -2675,6 +2675,11 @@ class Q_WebServer_Compat
 	{
 		$override = Q_Config::get('Q', 'compat', 'ini', $key, null);
 		if ($override !== null) return (string) $override;
+		// The server itself runs with no time limit (sbin/qbixserver.php);
+		// an application is told the limit the server was started with.
+		if ($key === 'max_execution_time' and defined('QBIX_MAX_EXECUTION_TIME')) {
+			return (string) QBIX_MAX_EXECUTION_TIME;
+		}
 		return \ini_get($key);
 	}
 

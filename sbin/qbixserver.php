@@ -58,6 +58,21 @@ if (getenv('QBIX_POOL_WORKER')) ob_start();
 
 define('QBIX_SERVER_VERSION', '1.5.0');
 
+// The server runs without a time limit. PHP on Linux counts
+// max_execution_time in CPU seconds for the whole process, so a parent
+// started with -d max_execution_time=600 died inside stream_select() once it
+// had spent 600 CPU seconds -- after hours or days -- and took every worker
+// with it. Requests have their own limit, requestTimeout, which the parent
+// enforces on the wall clock; a forked worker inherits no CPU timer, and an
+// application's set_time_limit() arms its own alarm (Q_WebServer_Compat).
+// The value the server was given is kept, so ini_get() in an application
+// still reports it. This runs before any compat hook replaces
+// set_time_limit().
+if (!defined('QBIX_MAX_EXECUTION_TIME')) {
+	define('QBIX_MAX_EXECUTION_TIME', (int) ini_get('max_execution_time'));
+}
+set_time_limit(0);
+
 // A stamp written to disk beside this file by build-phar.php, if present.
 // This is what a vendored copy -- run as a plain file, not the phar --
 // reads. It must come before the git fallback below, because a vendor

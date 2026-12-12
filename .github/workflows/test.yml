@@ -100,6 +100,9 @@ jobs:
       - name: Idle worker survival
         run: bash tests/idle-worker.sh
 
+      - name: Parent without a time limit
+        run: bash tests/parent-time-limit.sh
+
       - name: Content-Type on PHP responses
         run: bash tests/content-type.sh
 

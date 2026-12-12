@@ -65,6 +65,16 @@ edited down to what a reader actually needs.
 
 ---
 
+## Unreleased
+
+- Fixed: the server process runs with no time limit. PHP counts
+  `max_execution_time` in CPU seconds for the whole process, so a server
+  started with `-d max_execution_time=600` died inside `stream_select()` once
+  its parent had spent 600 CPU seconds, and every worker went with it.
+  Requests keep their limit, `requestTimeout`, enforced by the parent on the
+  wall clock; an application's `ini_get('max_execution_time')` still reports
+  the value the server was started with. Test: `tests/parent-time-limit.sh`.
+
 ## v0.0.4.92 — a purge on one server of a cluster empties every server's response cache
 
 2026-12-10
