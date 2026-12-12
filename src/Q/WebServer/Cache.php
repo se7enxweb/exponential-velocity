@@ -29,7 +29,9 @@
  *     },
  *     "defaultTtl": 0,
  *     "skip": {
- *       "cookies": ["Q_sid", "PHPSESSID"]
+ *       "cookies": ["Q_sid", "PHPSESSID"],
+ *       "sessionCookies": [],
+ *       "sessionPaths": []
  *     }
  *   }}}
  *
@@ -53,6 +55,10 @@ class Q_WebServer_Cache
 	static $apcuMaxSize = 65536; // 64KB
 	static $defaultTtl = 0;      // 0 = don't cache unless told to
 	static $skipCookies = array();
+	/** @var array of the skip cookies, those that only say a session exists (not a sign-in): see hasSignedInCookie() */
+	static $sessionCookies = array();
+	/** @var array path parts that make a request with a session cookie personal (a basket, the user's own pages) */
+	static $sessionPaths = array();
 	static $hits = 0;
 	static $misses = 0;
 
@@ -413,6 +419,8 @@ class Q_WebServer_Cache
 		self::$memoryEpochChecked = -1;
 		self::$defaultTtl = (int) Q::ifset($config, 'defaultTtl', 0);
 		self::$skipCookies = Q::ifset($config, 'skip', 'cookies', array('Q_sid', 'PHPSESSID'));
+		self::$sessionCookies = array_values(array_filter((array) Q::ifset($config, 'skip', 'sessionCookies', array()), 'strlen'));
+		self::$sessionPaths = array_values(array_filter((array) Q::ifset($config, 'skip', 'sessionPaths', array()), 'strlen'));
 		self::$staleWhileRevalidate = (int) Q::ifset($config, 'staleWhileRevalidate', 0);
 		self::$revalidateLockSeconds = (int) Q::ifset($config, 'revalidateLockSeconds', 30);
 		self::$negativeTtl = (int) Q::ifset($config, 'negativeTtl', 0);
@@ -766,7 +774,7 @@ class Q_WebServer_Cache
 		// -- it is the faster of the two (1950 against 1520 pages a second,
 		// measured) -- and the application's is asked only when it misses.
 		$askApp = ($allowHead || ($parsed['method'] ?? '') === 'GET') && class_exists('Q_WebServer_AppCache', false);
-		$personal = self::hasSkipCookie($parsed['headers'] ?? array()) || !empty($parsed['headers']['authorization']);
+		$personal = self::isPersonalRequest($parsed);
 		if ($askApp and $personal) {
 			return Q_WebServer_AppCache::get($parsed);
 		}
@@ -859,9 +867,9 @@ class Q_WebServer_Cache
 		and !($allowHead and $parsed['method'] === 'HEAD')) return null;
 		if (self::isServerPath($parsed['path'] ?? '')) return null;
 
-		// Skip cache if request has bypass cookies, or credentials of its own
-		if (self::hasSkipCookie($parsed['headers'])) return null;
-		if (!empty($parsed['headers']['authorization'])) return null;
+		// Skip cache if request has bypass cookies (a sign-in, or a session on
+		// one of its own paths), or credentials of its own
+		if (self::isPersonalRequest($parsed)) return null;
 
 		// A refresh request reads past the stored copy so that the response is
 		// rendered and put() stores it again.
@@ -2071,12 +2079,79 @@ class Q_WebServer_Cache
 		return false;
 	}
 
-	static function hasSkipCookie($headers)
+	/**
+	 * Whether a request is answered by the application's cache alone, never
+	 * by this one: it carries credentials (Authorization), a skip cookie that
+	 * means a sign-in (hasSignedInCookie()), or a session cookie on a path of
+	 * Q.web.cache.skip.sessionPaths (a basket, the user's own pages).
+	 *
+	 * A session cookie alone (Q.web.cache.skip.sessionCookies) is not such a
+	 * request. A browser keeps the anonymous session cookie of a visit long
+	 * after it signed out, or after it only looked at a sign-in form, and
+	 * every page it asked for was rendered: on one installation 3 to 10
+	 * seconds against 0.09 from the cache. Its pages are the anonymous ones,
+	 * which this cache holds. What is rendered for it is still never stored
+	 * here (put() refuses every skip cookie), so nothing of one session can
+	 * reach another.
+	 *
+	 * @method isPersonalRequest
+	 * @static
+	 * @param {array} $parsed
+	 * @return {boolean}
+	 */
+	static function isPersonalRequest($parsed)
+	{
+		$headers = $parsed['headers'] ?? array();
+		if (!empty($headers['authorization'])) return true;
+		if (self::hasSignedInCookie($headers)) return true;
+		if (self::$sessionPaths and self::hasSkipCookie($headers)) {
+			$path = (string) ($parsed['path'] ?? '');
+			foreach (self::$sessionPaths as $part) {
+				if (stripos($path, (string) $part) !== false) return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Whether the request carries a skip cookie that is not only a session
+	 * cookie: is_logged_in, which Exponential sets for a signed-in visitor,
+	 * or any skip cookie when no session cookies are configured (the server's
+	 * behaviour before Q.web.cache.skip.sessionCookies, kept for a
+	 * configuration that does not name them).
+	 *
+	 * @method hasSignedInCookie
+	 * @static
+	 * @param {array} $headers lower-case request header names
+	 * @return {boolean}
+	 */
+	static function hasSignedInCookie($headers)
+	{
+		if (!self::$sessionCookies) return self::hasSkipCookie($headers);
+		$names = array();
+		foreach (self::$skipCookies as $name) {
+			if (!in_array($name, self::$sessionCookies, true)) $names[] = $name;
+		}
+		return self::hasSkipCookie($headers, $names);
+	}
+
+	/**
+	 * Whether the request has a cookie of the skip list ($names, else
+	 * Q.web.cache.skip.cookies). put() stores nothing for such a request.
+	 *
+	 * @method hasSkipCookie
+	 * @static
+	 * @param {array} $headers lower-case request header names
+	 * @param {array|null} $names
+	 * @return {boolean}
+	 */
+	static function hasSkipCookie($headers, $names = null)
 	{
 		$cookieHeader = $headers['cookie'] ?? '';
-		if (!$cookieHeader || empty(self::$skipCookies)) return false;
+		if ($names === null) $names = self::$skipCookies;
+		if (!$cookieHeader || empty($names)) return false;
 
-		foreach (self::$skipCookies as $name) {
+		foreach ($names as $name) {
 			// A configured name matches itself and anything it prefixes, so
 			// that a session cookie whose real name carries a suffix is still
 			// recognised. This is not a nicety: Exponential sets

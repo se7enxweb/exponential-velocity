@@ -71,8 +71,12 @@ A response is stored only when all of these hold:
 - the response sets no cookie;
 - `Cache-Control` says neither `no-store` nor `private`.
 
-A cached page is served only to a request that could have produced it: a `GET`
-with no `Authorization` header and no skip cookie. A `HEAD` for a cached page is
+A cached page is served only to a `GET` with no `Authorization` header and no
+skip cookie that means a sign-in. A cookie of `skip.sessionCookies` is not such
+a cookie: it says only that a session exists (an anonymous one stays in the
+browser after a sign-out, or after a look at a sign-in form), so a request that
+carries it alone is answered from the cache, unless its path contains one of
+`skip.sessionPaths` (a basket, the user's own pages). Nothing is stored for it. A `HEAD` for a cached page is
 answered from the same entry, over HTTP/1.1 and HTTP/2, with the headers the `GET`
 gets -- its `Content-Length` and `Content-Encoding` included -- and no body; a
 `HEAD` is never stored. Over HTTP/2 that is a single `HEADERS` frame carrying
@@ -278,6 +282,8 @@ Every setting, with its default. All are under `Q.web.cache`.
 | `dir` | `<app>/files/cache/reverse` | Where entries and the marker are kept. |
 | `defaultTtl` | `0` | Lifetime in seconds for a response that states none. `0` stores nothing. |
 | `skip.cookies` | `["Q_sid", "PHPSESSID"]` | Cookie names, matched by prefix, that mark a request as personal. |
+| `skip.sessionCookies` | `[]` | Of `skip.cookies`, the names that only say a session exists: the request is still served from the cache, but nothing is stored for it. Empty: every skip cookie bypasses. Exponential names its session cookie here and keeps `is_logged_in` a skip cookie. |
+| `skip.sessionPaths` | `[]` | Path parts (matched anywhere in the path, case-insensitive) on which a session cookie bypasses the cache as a sign-in does. |
 | `staleWhileRevalidate` | `0` | Seconds an expired page is still served while one request renders the new copy. |
 | `revalidateLockSeconds` | `30` | After this long, a request rendering a stale page is presumed gone and another may take over. |
 | `negativeTtl` | `0` | Seconds to keep `404` and `410` answers. `0` keeps none. |
@@ -353,8 +359,9 @@ seen at once. A class that throws is logged and not asked for ten seconds.
 This is independent of `Q.web.cache.enabled`. Exponential's role-aware HTTP
 cache is configured this way by `exp:velocity` when it is enabled.
 
-**Which answers first.** A request with a session cookie (one of
-`Q.web.cache.skip.cookies`) or credentials goes to the application's cache
+**Which answers first.** A request with a sign-in cookie (one of
+`Q.web.cache.skip.cookies` that is not in `skip.sessionCookies`), a session
+cookie on one of `skip.sessionPaths`, or credentials goes to the application's cache
 only — this cache would skip it anyway. Any other request is answered by this
 cache first, the faster of the two, and the application's cache is asked when
 it misses; its answer is then kept here too, under this cache's own rules (the
