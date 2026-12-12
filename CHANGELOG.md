@@ -65,6 +65,27 @@ edited down to what a reader actually needs.
 
 ---
 
+## v0.0.4.94 — a request with only a session cookie is answered from the response cache
+
+2026-12-12
+
+### Fixed
+
+- **A request that carries only a session cookie is answered from the response
+  cache.** A browser keeps an anonymous session cookie after a sign-out or a
+  look at a sign-in form, and every page it asked for was rendered again.
+  `Q.web.cache.skip.sessionCookies` names the skip cookies that only say a
+  session exists: such a request is served from the cache, and nothing rendered
+  for it is stored, so nothing of one session reaches another.
+  `Q.web.cache.skip.sessionPaths` names the path parts (a basket, the user's own
+  pages) on which a session still bypasses the cache. A sign-in cookie
+  (Exponential's `is_logged_in`), an `Authorization` header and every request
+  other than `GET` bypass it as before. Without `sessionCookies` every skip
+  cookie bypasses, as before. Docs: [docs/cache.md](docs/cache.md). Test:
+  `tests/unit-cache-session-cookies.php`.
+
+---
+
 ## v0.0.4.93 — no time limit for the server process; a PHP file rewritten while the server runs is compiled again
 
 2026-12-12
