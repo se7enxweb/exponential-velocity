@@ -205,6 +205,23 @@ Q_Config::set('Q', 'webserver', 'hosts', 'h.test', array('root' => $root, 'serve
 		'conds' => array(array('test' => '%{THE_REQUEST}', 'pattern' => '^[A-Z]+\\s+(/[^\\s?]*)', 'nocase' => false, 'or' => false))))));
 check('%{THE_REQUEST}: the raw path of the request line', req('/a%20b/c?x=1'), '301 https://e.test/a%20b/c?x=1');
 
+// A wildcard entry ("*.w.test", as Plesk writes a wildcard subdomain's ServerAlias) answers every name below it,
+// the most specific first; the bare name, and a name it does not stand above, get nothing from it.
+Q_Config::set('Q', 'webserver', 'hosts', '*.w.test', array('root' => $root, 'rewrite' => array(array('dir' => '', 'rules' => array(
+	array('pattern' => '^var/([^/]+/)?cache/public/.*', 'target' => 'index_cluster.php', 'flags' => array('L' => true)))))));
+Q_Config::set('Q', 'webserver', 'hosts', '*.deep.w.test', array('root' => $root, 'rewrite' => array(array('dir' => '', 'rules' => array(
+	array('pattern' => '^x$', 'target' => '-', 'flags' => array('G' => true)))))));
+check('wildcard: one level', Q_WebServer_HostRules::entryName('shop.w.test'), '*.w.test');
+check('wildcard: two levels', Q_WebServer_HostRules::entryName('a.b.w.test'), '*.w.test');
+check('wildcard: the most specific', Q_WebServer_HostRules::entryName('a.deep.w.test'), '*.deep.w.test');
+check('wildcard: own entry first', Q_WebServer_HostRules::entryName('h.test'), 'h.test');
+check('wildcard: not the bare name', Q_WebServer_HostRules::entryName('w.test'), null);
+check('wildcard: not another domain', Q_WebServer_HostRules::entryName('shop.xw.test'), null);
+$p = array('method' => 'GET', 'uri' => '/var/site/cache/public/s.css', 'path' => '/var/site/cache/public/s.css', 'query' => '',
+	'headers' => array('host' => 'app.w.test:443'));
+Q_WebServer_HostRules::apply($p);
+check('wildcard: the rules of the entry apply', $p['path'], '/index_cluster.php');
+
 array_map('unlink', array_filter((array) glob("$root/*/*/*") + (array) glob("$root/*/*"), 'is_file'));
 @unlink($users);
 echo ($fail ? 'FAIL' : 'PASS') . ": unit-host-rules, $pass passed, $fail failed\n";

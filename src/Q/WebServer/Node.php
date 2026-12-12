@@ -81,7 +81,8 @@ class Q_WebServer_Node
 		if (strtolower(trim((string) ($parsed['headers']['x-exp-ssr'] ?? ''))) === 'off') return null;
 		$host = strtolower(preg_replace('/:\d+$/', '', (string) ($parsed['headers']['host'] ?? '')));
 		if ($host === '') return null;
-		$cfg = Q_Config::get('Q', 'webserver', 'hosts', $host, 'node', null);
+		$name = method_exists('Q_WebServer_HostRules', 'entryName') ? Q_WebServer_HostRules::entryName($host) : $host;
+		$cfg = $name === null ? null : Q_Config::get('Q', 'webserver', 'hosts', $name, 'node', null);
 		if (!is_array($cfg) or empty($cfg['upstream']) or !is_string($cfg['upstream'])
 			or empty($cfg['prefix']) or !is_string($cfg['prefix'])) return null;
 		$prefix = '/' . trim($cfg['prefix'], '/') . '/';

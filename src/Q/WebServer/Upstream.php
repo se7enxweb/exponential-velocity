@@ -91,7 +91,8 @@ class Q_WebServer_Upstream
 	static function writeTarget($parsed)
 	{
 		$host = strtolower(preg_replace('/:\d+$/', '', (string) ($parsed['headers']['host'] ?? '')));
-		$wf = $host !== '' ? Q_Config::get('Q', 'webserver', 'hosts', $host, 'writeForward', null) : null;
+		$name = ($host !== '' and method_exists('Q_WebServer_HostRules', 'entryName')) ? Q_WebServer_HostRules::entryName($host) : ($host !== '' ? $host : null);
+		$wf = $name !== null ? Q_Config::get('Q', 'webserver', 'hosts', $name, 'writeForward', null) : null;
 		if (!is_array($wf) or empty($wf['primaryFile'])) return null;
 		// A write already forwarded once is answered here, never sent on again (no loop while the lease moves).
 		if (isset($parsed['headers']['x-qbix-forwarded-write'])) return null;

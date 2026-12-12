@@ -65,6 +65,24 @@ edited down to what a reader actually needs.
 
 ---
 
+## Unreleased
+
+### Fixed
+
+- **A wildcard host entry answers the names below it.** `Q.webserver.hosts`
+  may name an entry `*.example.com`, as a Plesk wildcard subdomain's
+  `ServerAlias *.example.com` does, but the entry was never looked up: every
+  host only it covered ran without the site's rules and document root. On an
+  Exponential cluster that meant the rewrites that hand `var/cache/public/`
+  (packed stylesheets and scripts) and stored images to `index_cluster.php`
+  never ran, and those files answered 404, so pages on such subdomains showed
+  without styles. A host's own entry still comes first; otherwise the most
+  specific wildcard above it answers (`*.b.example.com` before
+  `*.example.com`), at any depth, as in Apache. A wildcard never answers the
+  bare name it stands below. The rules, the document root, the host fallback,
+  the node module and write forwarding all look the entry up the same way
+  (`Q_WebServer_HostRules::entryName()`).
+
 ## v0.0.4.94 — a request with only a session cookie is answered from the response cache
 
 2026-12-12

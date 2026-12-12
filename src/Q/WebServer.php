@@ -4112,7 +4112,9 @@ class Q_WebServer
 		// Virtual hosts — override rootDir based on Host header
 		$host = $parsed['headers']['host'] ?? '';
 		$host = strtolower(preg_replace('/:\d+$/', '', $host)); // strip port
-		$hostConfig = Q_Config::get('Q', 'webserver', 'hosts', $host, null);
+		// The host's own entry or the wildcard entry above it (Q_WebServer_HostRules::entryName)
+		$hostEntry = method_exists('Q_WebServer_HostRules', 'entryName') ? Q_WebServer_HostRules::entryName($host) : $host;
+		$hostConfig = $hostEntry === null ? null : Q_Config::get('Q', 'webserver', 'hosts', $hostEntry, null);
 		if (!$hostConfig) {
 			$hostConfig = Q_Config::get('Q', 'webserver', 'domains', $host, null);
 		}

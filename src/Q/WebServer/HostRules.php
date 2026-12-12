@@ -81,6 +81,34 @@ class Q_WebServer_HostRules
 	}
 
 	/**
+	 * The name of the Q.webserver.hosts entry that answers $host: the host's own entry, or else the most specific
+	 * wildcard entry above it ("*.example.com" for "shop.example.com" and "a.b.example.com", as Apache's
+	 * ServerAlias *.example.com; "*.b.example.com" before "*.example.com"). A wildcard never answers the bare
+	 * name it stands below ("example.com"). Returns null when no entry answers.
+	 *
+	 * Before, an entry named with a wildcard was never looked up: every host only it covers (a Plesk wildcard
+	 * subdomain, whose ServerAlias is *.example.com) ran without the site's rules, so the rewrites that hand
+	 * var/cache/public/ and stored images to index_cluster.php never ran and those files answered 404.
+	 * @method entryName
+	 * @static
+	 * @param {string} $host lower case, without a port
+	 * @return {string|null}
+	 */
+	static function entryName($host)
+	{
+		$host = (string) $host;
+		if ($host === '' or !class_exists('Q_Config', false)) return null;
+		$hosts = Q_Config::get('Q', 'webserver', 'hosts', null);
+		if (!is_array($hosts)) return null;
+		if (isset($hosts[$host])) return $host;
+		for ($p = strpos($host, '.'); $p !== false and $p < strlen($host) - 1; $p = strpos($host, '.', $p + 1)) {
+			$w = '*' . substr($host, $p);
+			if (isset($hosts[$w]) and is_array($hosts[$w])) return $w;
+		}
+		return null;
+	}
+
+	/**
 	 * Apply the rules of the request's host. $parsed may be changed (an
 	 * internal rewrite: path and query). Returns null to go on, or an answer
 	 * array('status' =>, 'headers' =>, 'body' =>) to send as it is.
@@ -95,7 +123,8 @@ class Q_WebServer_HostRules
 		self::$forcedType = null;
 		$host = strtolower(preg_replace('/:\d+$/', '', (string) ($parsed['headers']['host'] ?? '')));
 		if ($host === '') return null;
-		$hc = Q_Config::get('Q', 'webserver', 'hosts', $host, null);
+		$name = self::entryName($host);
+		$hc = $name === null ? null : Q_Config::get('Q', 'webserver', 'hosts', $name, null);
 		self::$current = is_array($hc) ? $hc : null;
 		// What the client asked for, before any rule rewrites 'path': the response cache keys by it.
 		if (!isset($parsed['_askedPath'])) $parsed['_askedPath'] = (string) ($parsed['path'] ?? '/');

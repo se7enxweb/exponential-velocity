@@ -53,7 +53,8 @@ class Q_WebServer_HostFallback
 		$s = Q_Config::get('Q', 'webserver', 'hostFallback', array());
 		if (!is_array($s)) $s = array();
 		$host = self::hostName($host);
-		$h = Q_Config::get('Q', 'webserver', 'hosts', $host, 'hostFallback', null);
+		$name = method_exists('Q_WebServer_HostRules', 'entryName') ? Q_WebServer_HostRules::entryName($host) : $host;
+		$h = $name === null ? null : Q_Config::get('Q', 'webserver', 'hosts', $name, 'hostFallback', null);
 		if (is_array($h)) $s = array_merge($s, $h);
 		return $s;
 	}
