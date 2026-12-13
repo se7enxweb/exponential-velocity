@@ -112,6 +112,9 @@ jobs:
       - name: header_remove(), headers_list() and header($h, false)
         run: bash tests/header-remove.sh
 
+      - name: The server's own classes beside an application's copy of the engine
+        run: bash tests/own-classes.sh
+
       - name: phpinfo renderer
         run: php tests/phpinfo.php
 

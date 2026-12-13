@@ -67,6 +67,32 @@ edited down to what a reader actually needs.
 
 ## Unreleased
 
+### Fixed
+
+- **v0.0.4.95 answered 500 to every request on a site that carries its own,
+  older copy of this engine in `vendor/`. Do not run v0.0.4.95.** An
+  Exponential installation requires the engine package, and its Composer
+  autoloader maps every `Q_WebServer_*` class to that copy. Composer puts
+  itself in front of every other autoloader, and the warm-up loads it in the
+  server process, so any server class not loaded by then came from the
+  site's copy. v0.0.4.95's `Compat` calls `Q_WebServer_State::headersList()`,
+  which only its own `State` has; next to a site's v0.0.4.88 `State` every
+  request failed with "Call to undefined method
+  Q_WebServer_State::headersList()". Earlier versions mixed the two copies
+  the same way and were spared only because no call crossed a difference.
+  The server's own classes (`Q_WebServer`, `Q_WebServer_*`, `Q_WebSocket`,
+  `Q_Scheduler`, `Q_FileCache`, `Q_HotReload`) now always come from its own
+  files: a loader for them stands in front of every other
+  (`Q_WebServer_OwnClasses`), put back there after the project's
+  autoloader, after the warm-up, at the start of every request and whenever
+  a script registers an autoloader with prepend; `Q_WebServer_State` is
+  loaded at start. A server class still loaded from another file is named
+  on standard error after the warm-up. Tests: `tests/unit-own-classes.php`,
+  and `tests/own-classes.sh`, which serves a site whose `vendor/` holds an
+  older `State`, and, where the tag is at hand, upgrades a v0.0.4.88
+  checkout the way `vcc engine upgrade` does (fetch, checkout) and serves a
+  site on v0.0.4.88, in the wrapper and the uopz compat modes.
+
 ## v0.0.4.95 — header_remove() removes the header; a wildcard host answers the names below it
 
 2026-12-13

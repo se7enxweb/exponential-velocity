@@ -788,6 +788,17 @@ class Q_WebServer_Pool
 				} finally {
 					if (class_exists('Q_WebServer_Compat', false)) Q_WebServer_Compat::leave();
 				}
+				// The warm-up loads the application's autoloader, which may map
+				// this server's classes to the application's own copy of the
+				// engine: ours go back in front, and any already loaded from
+				// that copy is reported (Q_WebServer_OwnClasses).
+				if (class_exists('Q_WebServer_OwnClasses', false)) {
+					Q_WebServer_OwnClasses::claim();
+					foreach (Q_WebServer_OwnClasses::foreign() as $__class => $__file) {
+						fwrite(STDERR, "  warning: $__class was loaded from $__file, not from this server's files"
+							. " (the warm-up loaded an application's copy of the engine)\n");
+					}
+				}
 				// The warm-up is a request as far as the file wrapper is
 				// concerned: it remembered the stat of every file it included,
 				// and those memos are good for that request only. Nothing ended

@@ -481,6 +481,9 @@ class Q_WebServer_Compat
 	 */
 	static function enter()
 	{
+		// Whatever the last request left in front of the autoloaders, the
+		// server's own names come first (Q_WebServer_OwnClasses).
+		if (class_exists('Q_WebServer_OwnClasses', false)) Q_WebServer_OwnClasses::claim();
 		if (self::$uopzInstalled) self::$uopzLive = true;
 	}
 
@@ -3040,6 +3043,12 @@ class Q_WebServer_Compat
 		$result = spl_autoload_register($callback, $throw, $prepend);
 		if ($result && $callback !== null) {
 			self::$requestAutoloaders[] = $callback;
+		}
+		// An application's Composer autoloader goes in front of every other,
+		// and may name its own copy of this engine: the server's names go
+		// back in front of it (Q_WebServer_OwnClasses).
+		if ($result && $prepend && class_exists('Q_WebServer_OwnClasses', false)) {
+			Q_WebServer_OwnClasses::claim();
 		}
 		return $result;
 	}

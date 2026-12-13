@@ -685,6 +685,15 @@ if ($servingFromPhar) {
 	}
 }
 
+// The server's own classes from the server's own files, before any
+// application's autoloader can put its copy of this engine in front
+// (Q_WebServer_OwnClasses). Q_WebServer_State is loaded now: every request
+// uses it, and an application's older copy of it next to this Compat is what
+// made v0.0.4.95 answer 500 to every request on sites that carry one.
+require_once dirname(__DIR__) . '/src/Q/WebServer/OwnClasses.php';
+Q_WebServer_OwnClasses::claim();
+require_once dirname(__DIR__) . '/src/Q/WebServer/State.php';
+
 // Initialize project root
 // In standalone mode: Q::init() sets up autoloading from classes/ and handlers/
 // In --app mode: Platform already initialized, but we still register the path
@@ -716,6 +725,9 @@ if ($loadProject && method_exists('Q', 'init')) {
 }
 // else: Platform's Q was bootstrapped via scripts/Q.inc.php, which already
 // registered all app/plugin paths — nothing to do here.
+// The project's Composer autoloader registers itself first: the server's
+// names go back in front of it.
+Q_WebServer_OwnClasses::claim();
 
 // Load .env file if present (sets $_ENV and getenv())
 $envFile = $projectRoot . DIRECTORY_SEPARATOR . '.env';
