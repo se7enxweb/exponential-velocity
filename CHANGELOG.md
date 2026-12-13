@@ -67,6 +67,10 @@ edited down to what a reader actually needs.
 
 ## Unreleased
 
+## v0.0.4.95 — header_remove() removes the header; a wildcard host answers the names below it
+
+2026-12-13
+
 ### Fixed
 
 - **A wildcard host entry answers the names below it.** `Q.webserver.hosts`
