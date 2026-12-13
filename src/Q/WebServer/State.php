@@ -17,6 +17,12 @@ class Q_WebServer_State
 {
 	protected static $savedInput = null;
 	protected static $headers = array();
+	// The same headers as PHP's headers_list() reports them: one entry per
+	// header() call that is still in force, in the order they were sent.
+	// $headers above joins header('X: a', false) and header('X: b', false)
+	// into one "a, b" value for the response; PHP keeps two lines, and code
+	// reading headers_list() expects two entries.
+	protected static $headerLines = array();
 	// Set-Cookie lines sent with header(), each its own: a cookie can never be
 	// folded into one line with another (RFC 6265 3), the way repeated headers
 	// are joined with ", " below.
@@ -82,6 +88,7 @@ class Q_WebServer_State
 	static function clear()
 	{
 		self::$headers = array();
+		self::$headerLines = array();
 		self::$code = 200;
 		self::$streaming = false;
 		if (method_exists('Q_Response', 'clearAllCookies')) {
@@ -153,6 +160,85 @@ class Q_WebServer_State
 		} else {
 			self::$headers[$have] .= ', ' . $value;
 		}
+		if ($replace) {
+			self::dropLines($name);
+		}
+		self::$headerLines[] = array($name, $value);
+	}
+
+	/** Forget the headers_list() entries of one name, whatever its case. */
+	private static function dropLines($name)
+	{
+		foreach (self::$headerLines as $i => $line) {
+			if (strcasecmp($line[0], (string) $name) === 0) {
+				unset(self::$headerLines[$i]);
+			}
+		}
+		self::$headerLines = array_values(self::$headerLines);
+	}
+
+	/**
+	 * Remove one header, as PHP's header_remove($name): every value sent
+	 * under that name, whatever its letter case, so it is not sent at all.
+	 * Set-Cookie takes the cookies with it, those sent with header() and
+	 * those set with setcookie(), as PHP's own list holds both.
+	 *
+	 * Writing "Name:" with header() is not the same thing: that keeps the
+	 * header and sends it with an empty value, which is how header_remove()
+	 * used to be done here and why a removed Last-Modified still went out as
+	 * "last-modified:" (2026-12-12).
+	 */
+	static function removeHeader($name)
+	{
+		$name = trim((string) $name);
+		if (strcasecmp($name, 'Set-Cookie') === 0) {
+			self::$rawCookies = array();
+			self::forgetPlatformCookies();
+			return;
+		}
+		while (($have = self::keyOf($name)) !== null) {
+			unset(self::$headers[$have]);
+		}
+		self::dropLines($name);
+	}
+
+	/**
+	 * Remove every header, as PHP's header_remove() with no name: the
+	 * headers, the Set-Cookie lines and the setcookie() cookies. The status
+	 * code stays, as it does under PHP.
+	 */
+	static function removeAllHeaders()
+	{
+		self::clearHeaders();
+		self::forgetPlatformCookies();
+	}
+
+	/** Drop the cookies queued with setcookie() (Q_Response's list). */
+	private static function forgetPlatformCookies()
+	{
+		if (method_exists('Q_Response', 'clearAllCookies')) {
+			try { Q_Response::clearAllCookies(); return; } catch (Exception $e) { /* fall through */ }
+		}
+		if (property_exists('Q_Response', 'cookies') and is_array(Q_Response::$cookies)) {
+			Q_Response::$cookies = array();
+		}
+	}
+
+	/**
+	 * The headers as PHP's headers_list() gives them: "Name: value", one
+	 * entry per header still in force (two for header('X: a', false) and
+	 * header('X: b', false)), then one per cookie.
+	 */
+	static function headersList()
+	{
+		$result = array();
+		foreach (self::$headerLines as $line) {
+			$result[] = $line[0] . ': ' . $line[1];
+		}
+		foreach (self::cookieHeaders() as $cookie) {
+			$result[] = 'Set-Cookie: ' . $cookie;
+		}
+		return $result;
 	}
 
 	/** The key a header is kept under, whatever its case; null if it is not set. */
@@ -176,6 +262,7 @@ class Q_WebServer_State
 	static function clearHeaders()
 	{
 		self::$headers = array();
+		self::$headerLines = array();
 		self::$rawCookies = array();
 	}
 

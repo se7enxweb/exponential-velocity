@@ -1962,28 +1962,38 @@ class Q_WebServer_Compat
 
 	/**
 	 * Replacement for headers_list().
+	 *
+	 * As PHP's: "Name: value" per header still in force, a header sent twice
+	 * with header($h, false) as two entries, and the Set-Cookie lines of
+	 * header() and setcookie() included.
 	 * @return array
 	 */
 	static function _headers_list()
 	{
-		$result = array();
-		foreach (Q_WebServer_State::getHeaders() as $name => $value) {
-			$result[] = "$name: $value";
-		}
-		return $result;
+		return Q_WebServer_State::headersList();
 	}
 
 	/**
 	 * Replacement for header_remove().
+	 *
+	 * As PHP's: a name removes every value sent under it, whatever its letter
+	 * case; no name removes every header, cookies included, and keeps the
+	 * status code. It used to call header("$name:"), which keeps the header
+	 * and sends it empty ("last-modified:"), and with no name it reset the
+	 * whole response, status code too.
 	 * @param string|null $name
 	 */
 	static function _header_remove($name = null)
 	{
 		if ($name === null) {
-			// Remove all headers — reset
-			Q_WebServer_State::clear();
+			Q_WebServer_State::removeAllHeaders();
 		} else {
-			Q_Response::header("$name:");  // empty value removes it
+			Q_WebServer_State::removeHeader($name);
+		}
+		// The server's own copy of the headers (Q_Response::setHeader() writes
+		// both); getResponseHeaders() would put a removed one back.
+		if (class_exists('Q_WebServer', false)) {
+			Q_WebServer::removeResponseHeader($name);
 		}
 	}
 

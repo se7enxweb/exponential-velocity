@@ -8376,6 +8376,28 @@ WORKER;
 		} elseif ($replace) {
 			unset(self::$_responseHeaders[$have]);
 			self::$_responseHeaders[$name] = $value;
+		} elseif (strcasecmp((string) $name, 'Set-Cookie') !== 0) {
+			// header($h, false) adds a value, as Q_WebServer_State does; keeping
+			// only the first here hid the second, because getResponseHeaders()
+			// takes a name from State only when this copy lacks it. Never for
+			// Set-Cookie: cookies cannot share a line (State keeps them apart).
+			self::$_responseHeaders[$have] .= ', ' . $value;
+		}
+	}
+
+	/**
+	 * Forget a captured response header, whatever its case (header_remove()).
+	 * With no name, all of them.
+	 * @param string|null $name
+	 */
+	static function removeResponseHeader($name = null)
+	{
+		if ($name === null) {
+			self::$_responseHeaders = array();
+			return;
+		}
+		while (($have = self::responseHeaderKey(trim((string) $name))) !== null) {
+			unset(self::$_responseHeaders[$have]);
 		}
 	}
 

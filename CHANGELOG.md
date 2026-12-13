@@ -82,6 +82,19 @@ edited down to what a reader actually needs.
   bare name it stands below. The rules, the document root, the host fallback,
   the node module and write forwarding all look the entry up the same way
   (`Q_WebServer_HostRules::entryName()`).
+- **`header_remove()` removes the header.** `header_remove('Last-Modified')`
+  was carried out as `header('Last-Modified:')`, which keeps the header and
+  sends it with no value, so the response carried `last-modified:`. It now
+  removes every value of that name, in any letter case, from both copies the
+  server keeps; `header_remove('Set-Cookie')` takes the `setcookie()` cookies
+  with it. With no name it removes every header and cookie and keeps the
+  status code, as PHP does (it used to reset the status to 200 as well).
+- **`headers_list()` and `header($h, false)` as in PHP.** `headers_list()`
+  gives one entry per header still in force (two for a header sent twice
+  with `header($h, false)`) and includes the `Set-Cookie` lines. A header
+  sent a second time with `header($h, false)` reached the response with its
+  first value only on the path that reads the server's own copy; both values
+  are sent now. Tests: `tests/unit-header-remove.php`, `tests/header-remove.sh`.
 
 ## v0.0.4.94 — a request with only a session cookie is answered from the response cache
 
