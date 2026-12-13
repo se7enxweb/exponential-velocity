@@ -67,6 +67,10 @@ edited down to what a reader actually needs.
 
 ## Unreleased
 
+## v0.0.4.96 — the server's own classes come from its own files (v0.0.4.95 answered 500 on sites carrying an older copy)
+
+2026-12-13
+
 ### Fixed
 
 - **v0.0.4.95 answered 500 to every request on a site that carries its own,
