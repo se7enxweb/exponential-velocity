@@ -1908,6 +1908,13 @@ class Q_WebServer_Compat
 
 	/**
 	 * Replacement for setcookie().
+	 *
+	 * Returns what PHP's does: true once the cookie is queued, false when the
+	 * headers have already gone out. Code such as Exponential Basic's
+	 * setcookie(...) or print("Error: could not set cookie.") printed that
+	 * error on every page while the cookie was in fact sent, because this
+	 * returned nothing.
+	 * @return bool
 	 */
 	static function _setcookie(
 		$name, $value = '', $expires_or_options = 0,
@@ -1927,18 +1934,23 @@ class Q_WebServer_Compat
 			$samesite = '';
 		}
 
+		if (self::$headersSent) {
+			return false;
+		}
 		Q_Response::setCookie($name, $value, $expires, $path, $domain, $secure, $httponly, $samesite);
+		return true;
 	}
 
 	/**
-	 * Replacement for setrawcookie().
+	 * Replacement for setrawcookie(); returns as setcookie() does.
+	 * @return bool
 	 */
 	static function _setrawcookie(
 		$name, $value = '', $expires_or_options = 0,
 		$path = '', $domain = '', $secure = false, $httponly = false
 	) {
 		// Same as setcookie but without URL encoding — delegate and let Q_Response handle it
-		self::_setcookie($name, $value, $expires_or_options, $path, $domain, $secure, $httponly);
+		return self::_setcookie($name, $value, $expires_or_options, $path, $domain, $secure, $httponly);
 	}
 
 	/**

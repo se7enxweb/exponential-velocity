@@ -115,6 +115,9 @@ jobs:
       - name: The server's own classes beside an application's copy of the engine
         run: bash tests/own-classes.sh
 
+      - name: setcookie() and setrawcookie() return what PHP's return
+        run: php tests/unit-setcookie-return.php
+
       - name: phpinfo renderer
         run: php tests/phpinfo.php
 
