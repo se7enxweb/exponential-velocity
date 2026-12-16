@@ -67,6 +67,25 @@ edited down to what a reader actually needs.
 
 ## Unreleased
 
+## v0.0.4.97 — setcookie() returns true, as PHP's does
+
+2026-12-16
+
+### Fixed
+
+- **setcookie() and setrawcookie() returned nothing.** A script that checks
+  the result took every cookie for a failure, although the cookie was sent.
+  Exponential Basic writes `setcookie(...) or print("Error: could not set
+  cookie.")`, so every page that started a session showed that error behind
+  Velocity. Both now return true once the cookie is queued and false when
+  the headers have already gone out, as PHP's do. Test:
+  `tests/unit-setcookie-return.php`.
+
+### Added
+
+- A test that a static file written after a worker first asked for it is
+  served.
+
 ## v0.0.4.96 — the server's own classes come from its own files (v0.0.4.95 answered 500 on sites carrying an older copy)
 
 2026-12-13
