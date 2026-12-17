@@ -22,7 +22,7 @@ packages are attached to each [GitHub release](https://github.com/se7enxweb/expo
 - **Install it however you like.** Static binaries for Linux (x86-64, ARM64),
   macOS (Apple Silicon) and Windows (x64), a Windows service installer,
   `.deb` and `.rpm` packages that upgrade in place, Docker images, a Composer
-  package, or a single `.phar` — built and tested across PHP 8.2–8.5 in four
+  package, or a single `.phar` — built and tested across PHP 8.2–8.6 in four
   sizes (mini, lite, standard, full). See [Install](#install).
 - **A drop-in for Apache behind a hosting panel.** A site's `.htaccess` access
   control and URL rules, worker pools per system user and upstreams by host
@@ -154,7 +154,7 @@ You can also package your entire app — code, assets, SQLite database — into 
 | ⚛️ | [The node module](docs/node.md) | A host's URL prefix rendered by a Node.js SSR service, served by the server itself whenever the service cannot or will not |
 | ⚛️ | [Server-side rendering a React prefix](docs/node-guide.md) | A guide: the SSR service under systemd, `qbixctl mod:enable node`, the host's `node` block, checking every fallback |
 | ↩️ | [Host fallback](docs/host-fallback.md) | A host Velocity cannot serve goes back to the previous server |
-| 🎩 | [PHP 8.0 & Red Hat Enterprise Linux](docs/rhel.md) | PHP 8.0 to 8.5: why 8.0 works, what differs there, installing on RHEL 8 and 9, extensions, systemd, SELinux, verifying |
+| 🎩 | [PHP 8.0 & Red Hat Enterprise Linux](docs/rhel.md) | PHP 8.0 to 8.6: why 8.0 works, what differs there, installing on RHEL 8 and 9, extensions, systemd, SELinux, verifying |
 | 📀 | [Binaries & Signing](docs/binaries.md) | Pack apps, manage like zip, ECDSA M-of-N signing, Rekor, platform signing |
 | 🏗️ | [Architecture](docs/architecture.md) | Persistent workers, COW, execution model, mental model, benchmarks |
 | 🏭 | [Workers & Pool](docs/workers.md) | Pool size, static and dynamic pools, when a worker is replaced, reload |

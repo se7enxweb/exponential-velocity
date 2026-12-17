@@ -111,7 +111,7 @@ php -d phar.readonly=0 build-phar.php
 
 The binary is built using [static-php-cli](https://github.com/crazywhalecc/static-php-cli), which compiles PHP + extensions into a statically linked binary.
 
-GitHub Actions (`.github/workflows/release.yml`) builds binaries for **Linux x86_64**, **Linux ARM64**, **macOS Apple Silicon** and **Windows x64**, each on PHP 8.2 to 8.5 in every extension set, on every tagged release.
+GitHub Actions (`.github/workflows/release.yml`) builds binaries for **Linux x86_64**, **Linux ARM64**, **macOS Apple Silicon** and **Windows x64**, each on PHP 8.2 to 8.6 in every extension set, on every tagged release.
 
 ---
 
@@ -145,7 +145,7 @@ The full Platform includes additional server scripts like `static.php` for CDN-s
 
 **Linux / macOS (recommended):**
 
-- PHP 8.0 or later (8.0 to 8.5; on Red Hat Enterprise Linux see [rhel.md](rhel.md))
+- PHP 8.0 or later (8.0 to 8.6; on Red Hat Enterprise Linux see [rhel.md](rhel.md))
 - Extensions (the `server` tier, [requirements.md](requirements.md)): `ctype`,
   `filter`, `mbstring`, `openssl` (for HTTPS), `pcntl` and `posix` (for signals and
   the forked pool), `phar`, `session`, `sockets`, `sqlite3`, `tokenizer`
