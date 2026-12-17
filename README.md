@@ -138,6 +138,7 @@ You can also package your entire app — code, assets, SQLite database — into 
 | 🔑 | [Panel Passwords](docs/passwords.md) | bcrypt storage, the password rules with examples, the default key and its forced change, lockout, `qbixctl panel:password` |
 | 🔐 | [Two-Factor Auth](docs/2fa.md) | Optional TOTP second factor for the panel (off by default): enrollment, recovery codes, the config flag, `qbixctl panel:2fa` |
 | 🌐 | [HTTP](docs/http.md) | Fork-per-request mode, request lifecycle |
+| 📡 | [Protocols & Features](docs/protocols.md) | Support matrix: HTTP/1.1, HTTP/2 (native over TLS), HTTP/3 (through a front), TLS, WebSockets, SSE, compression, and the recommended deployments |
 | 🔌 | [WebSocket & Rooms](docs/websocket.md) | Process per connection, rooms, Socket.IO, SSE, chat example |
 | 🛤️ | [Routing](docs/routing.md) | Clean URLs, .htaccess, DirectoryIndex |
 | 📂 | [PHP Framework](docs/framework.md) | The micro-framework: handlers, events, Q classes |

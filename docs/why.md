@@ -72,6 +72,7 @@ If you're looking beyond php-fpm, you've probably seen FrankenPHP and Swoole. He
 | **Component cache** | No | No | ✅ X-Q-Cache-Tree — sub-page invalidation |
 | **Early hints / 103** | ✅ Yes | No | No |
 | **HTTP/2** | ✅ Built-in (Caddy) | ✅ Built-in | ✅ Built-in, over TLS (`Q.web.http2.enabled`) |
+| **HTTP/3** | ✅ Built-in (Caddy) | No | Through a front: CDN, nginx, HAProxy or Caddy with QUIC ([protocols.md](protocols.md)) |
 | **WebSocket** | Via Mercure | ✅ Built-in | ✅ Built-in |
 | **PHP throughput** (CPU-bound) | 350 req/s | ~400 req/s | **2,294 req/s** (octane 100w) |
 | **PHP throughput** (same 200MB, I/O 50ms) | 78 req/s | ~300 req/s (coroutines) | **151 req/s** (fork) / **1,060 req/s** (octane 100w) |
