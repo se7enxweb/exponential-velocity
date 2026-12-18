@@ -1,6 +1,6 @@
 ## 🎩 PHP 8.0 and Red Hat Enterprise Linux
 
-The server runs on **PHP 8.0 to 8.5**. PHP 8.0 is the PHP that Red Hat
+The server runs on **PHP 8.0 to 8.6**. PHP 8.0 is the PHP that Red Hat
 Enterprise Linux 9 ships as its default (AppStream), and the newest PHP many
 RHEL 8 installations are allowed to run, so it is supported in full: the
 Composer package, the phar and the EL 9 package all install and serve on it,
@@ -37,7 +37,7 @@ extension, no setting.
 | `imageavif()` (8.1) | Images can be negotiated to AVIF ([images.md](images.md)). | Negotiation stops at WebP. |
 | `$_FILES[...]['full_path']` (8.1) | Filled, as PHP's own upload handling does. | Left out, as PHP 8.0's own upload handling does ([FormData](../src/Q/WebServer/FormData.php)). |
 | The zygote ([workers.md](workers.md#forking-from-a-zygote)) | A self-test at start-up decides. | The same self-test; sockets are passed intact on 8.0 as well, so the zygote runs. |
-| `Io\Poll` (8.6) | Used where PHP has it. | `stream_select()`, as on 8.1 to 8.5. |
+| `Io\Poll` (8.6) | Used where PHP has it. | `stream_select()`, as on 8.1 to 8.6. |
 
 Before v0.0.4.54, running the server on PHP 8.0 anyway (with
 `--ignore-platform-reqs`, or from the phar) served pages, but a persistent
@@ -71,7 +71,7 @@ recommended on every version ([lessons.md](lessons.md)).
 
 For the server, nothing beyond the table above: the same workers, pool, zygote,
 HTTP/1.1, HTTP/2, TLS, WebSocket, uploads, sessions, caches and console. The
-test suite runs on 8.0 like on 8.1 to 8.5; the cases that need syntax 8.0
+test suite runs on 8.0 like on 8.1 to 8.6; the cases that need syntax 8.0
 cannot parse (enums, first-class callables) are skipped there, with the reason
 printed.
 

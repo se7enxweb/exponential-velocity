@@ -253,7 +253,7 @@ This matters because the COW fork model generates thousands of in-flight connect
 
 Ask for it: `Q.webserver.eventLoop: "iopoll"` in the config, or `QBIX_EVENT_LOOP=iopoll` in the environment (`revolt` and `select` force the others). A backend this PHP cannot load falls back to `auto`, with a warning. The start-up banner's `I/O:` line names `Io\Poll` whenever the class exists, whichever backend was chosen, so do not read it as proof (see `Q_Evented::driver()`).
 
-For PHP 8.0–8.5, the Symfony polyfill (`composer require symfony/polyfill-io-poll`) provides the same API backed by `stream_select` — useful for code compatibility testing but no performance gain.
+For PHP 8.0–8.6, the Symfony polyfill (`composer require symfony/polyfill-io-poll`) provides the same API backed by `stream_select` — useful for code compatibility testing but no performance gain.
 
 ### Driver priority
 
