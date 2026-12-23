@@ -67,6 +67,10 @@ edited down to what a reader actually needs.
 
 ## Unreleased
 
+## v0.0.4.98 — the event loop no longer spins past 1023 descriptors; queued requests whose client left are dropped
+
+2026-12-22
+
 ### Fixed
 
 - **A server holding more than about a thousand connections stopped serving and spun at 100% CPU.** The built-in
