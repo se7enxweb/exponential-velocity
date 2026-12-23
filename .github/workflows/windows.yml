@@ -123,6 +123,9 @@ jobs:
           powershell -NoProfile -ExecutionPolicy Bypass -File tests\windows\smoke.ps1 -Php (Get-Command php).Source -Entry sbin\qbixserver.phar -LogDir "$pwd\smoke-logs\phar"
           exit $LASTEXITCODE
 
+      # The newest release that carries the binary: a release is published with its tag, and its static binaries
+      # are attached only when every build of the release workflow passed, so the newest one can have none
+      # (v0.0.4.97 and v0.0.4.98 had none, and "no assets to download" failed every run after them).
       - name: Download the latest release's static Windows binary
         if: ${{ !cancelled() }}
         shell: powershell
@@ -130,9 +133,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           New-Item -ItemType Directory -Force -Path C:\vcbin | Out-Null
-          gh release download --repo $env:GITHUB_REPOSITORY --pattern qbixserver-windows-x64.exe --dir C:\vcbin --clobber
+          $tag = gh release list --repo $env:GITHUB_REPOSITORY --limit 20 --exclude-drafts --json tagName --jq '.[].tagName' |
+            Where-Object { (gh release view $_ --repo $env:GITHUB_REPOSITORY --json assets --jq '.assets[].name') -contains 'qbixserver-windows-x64.exe' } |
+            Select-Object -First 1
+          if (-not $tag) { Write-Host "::error::none of the last 20 releases carries qbixserver-windows-x64.exe"; exit 1 }
+          $latest = gh release view --repo $env:GITHUB_REPOSITORY --json tagName --jq .tagName
+          if ($tag -ne $latest) { Write-Host "::warning::the latest release $latest has no qbixserver-windows-x64.exe; using $tag" }
+          gh release download $tag --repo $env:GITHUB_REPOSITORY --pattern qbixserver-windows-x64.exe --dir C:\vcbin --clobber
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          gh release view --repo $env:GITHUB_REPOSITORY --json tagName --jq .tagName
+          Write-Host "Release: $tag"
           Get-Item C:\vcbin\qbixserver-windows-x64.exe | Select-Object Name, Length
           & C:\vcbin\qbixserver-windows-x64.exe --version
 
