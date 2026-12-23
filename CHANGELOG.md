@@ -67,6 +67,22 @@ edited down to what a reader actually needs.
 
 ## Unreleased
 
+### Fixed
+
+- **A server holding more than about a thousand connections stopped serving and spun at 100% CPU.** The built-in
+  event loop uses `stream_select()`, which is select(2): it takes descriptors below FD_SETSIZE (1024) only, and given
+  one at or above it PHP fails the whole call at once. The loop went straight round to the same call, so a single
+  watched descriptor past 1023 meant no connection was accepted again (the listen queue filled), no worker's answer
+  was read (the workers sat idle) and only the timers ran -- on one site under a crawler for six days. Such streams are
+  now left out of the select and looked at directly every 10 ms (a peek and an end-of-file check), with one line on
+  stderr the first time.
+- **Requests waiting for a worker are dropped when their client has hung up, and the queue is bounded.** The queue
+  kept every waiting client's connection open and handed each request to a worker in turn, whoever was still there.
+  Under a crawler asking for slow pages faster than they could be rendered, and giving up on most of them, the workers
+  spent their time on pages nobody would receive while the queue -- and the descriptors it held -- grew without limit.
+  A queued request whose client has gone is now closed (logged 499) when it reaches the front and every 2 seconds;
+  past `Q.webserver.maxQueue` (default 256) a request is answered 503 with `Retry-After` at once.
+
 ## v0.0.4.97 — setcookie() returns true, as PHP's does
 
 2026-12-16
