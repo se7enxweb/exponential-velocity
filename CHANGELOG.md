@@ -67,6 +67,23 @@ edited down to what a reader actually needs.
 
 ## Unreleased
 
+## v0.0.4.99 — the release carries its static binaries again
+
+2026-12-23
+
+The server itself is unchanged from v0.0.4.98. v0.0.4.97 and v0.0.4.98 were published without their static binaries:
+a download from musl.libc.org timed out on four Linux builds and the release job was skipped. Their tags and pages
+stay as they are; this release is the one to take the binaries from.
+
+### Fixed
+
+- **Static Linux builds no longer depend on musl.libc.org being reachable.** spc's doctor stopped at the musl-wrapper
+  check, whose fix downloads from that host, before it installed the musl toolchain and spc's own pkg-config. The
+  build now skips that check (the wrapper is a dynamic musl a static build does not use) and installs the toolchain
+  and pkg-config directly, with retries, stopping with a clear error if they are still missing.
+- **The Windows check takes the newest release that carries the static binary**, and warns when that is not the
+  latest one, instead of failing on every push when the latest release has none.
+
 ## v0.0.4.98 — the event loop no longer spins past 1023 descriptors; queued requests whose client left are dropped
 
 2026-12-22
