@@ -313,6 +313,16 @@ jobs:
         if: runner.os != 'Windows'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # The musl wrapper (a dynamic musl built from musl.libc.org's
+          # tarball into /usr/local/musl/lib) is not used by a static build:
+          # that links with the musl-cross toolchain the doctor installs from
+          # dl.static-php.dev. Its check comes first, and the doctor stops at
+          # the first fix that fails, so when musl.libc.org was unreachable
+          # (curl 28 on four Linux builds of v0.0.4.97 and v0.0.4.98) the
+          # toolchain and spc's own pkg-config were never installed, and the
+          # build stopped at "Cannot find pkg-config executable". The value is
+          # the check's full name, which is what spc compares against.
+          SPC_SKIP_DOCTOR_CHECK_ITEMS: "if musl-wrapper is installed"
         # --auto-fix downloads the musl toolchain; one failed download left
         # v0.0.4.30's linux-x86_64 8.3 lite build without it ("musl-toolchain
         # is not installed") and so held the release back. Tried again until
@@ -323,6 +333,35 @@ jobs:
             echo "Doctor had issues, retry $try of 3 in 20s"; sleep 20
           done
           echo "Doctor had issues (continuing)"
+
+      # The two things the build itself needs from the doctor, installed
+      # directly when the doctor did not get to them. spc only uses its own
+      # pkg-config (pkgroot/<arch>/bin/pkg-config), never the system one.
+      # Stops here, in seconds, rather than at the build step.
+      - name: Make sure spc's pkg-config and the musl toolchain are installed (Unix)
+        if: runner.os != 'Windows'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          have_pkgconfig() { ls pkgroot/*/bin/pkg-config >/dev/null 2>&1; }
+          for try in 1 2 3; do
+            have_pkgconfig && break
+            ./spc install-pkg pkg-config 2>&1 || { echo "install-pkg pkg-config failed, retry $try of 3 in 15s"; sleep 15; }
+          done
+          have_pkgconfig || { echo "::error::spc's pkg-config is not installed (pkgroot/*/bin/pkg-config)"; exit 1; }
+          echo "pkg-config: $(ls pkgroot/*/bin/pkg-config)"
+          if [ "$RUNNER_OS" = Linux ]; then
+            arch=$(uname -m)
+            lib="/usr/local/musl/${arch}-linux-musl/lib/libc.a"
+            for try in 1 2 3; do
+              [ -f "$lib" ] && break
+              ./spc install-pkg "musl-toolchain-${arch}-linux" 2>&1 \
+                && sudo mkdir -p /usr/local/musl && sudo cp -rf pkgroot/*/"musl-toolchain-${arch}-linux/"* /usr/local/musl/ \
+                || { echo "musl toolchain install failed, retry $try of 3 in 15s"; sleep 15; }
+            done
+            [ -f "$lib" ] || { echo "::error::the musl toolchain is not installed ($lib)"; exit 1; }
+            echo "musl toolchain: $lib"
+          fi
 
       - name: Run spc doctor (Windows, best-effort)
         if: runner.os == 'Windows'
@@ -443,8 +482,6 @@ jobs:
       # PECL source there. The file says more.
       - name: Build static PHP CLI + phpmicro (Unix)
         if: runner.os != 'Windows'
-        env:
-          SPC_SKIP_DOCTOR_CHECK_ITEMS: "pkg-config,musl-wrapper"
         run: |
           libs='${{ matrix.libs }}'
           ./spc build '${{ matrix.extensions }}' --build-cli --build-micro ${libs:+--with-libs="$libs"} \
