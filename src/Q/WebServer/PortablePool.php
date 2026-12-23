@@ -649,8 +649,7 @@ class Q_WebServer_PortablePool extends Q_WebServer_Pool
 			$pool->onWorkerData($index, $s);
 		});
 		Q_Evented::disable($this->watchers[$index]);
-		if (!empty($this->pending)) {
-			$next = array_shift($this->pending);
+		if (($next = $this->takePending()) !== null) {
 			$this->sendTo($index, $next[0], $next[1], $next[2], $next[3] ?? null);
 		}
 	}

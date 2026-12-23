@@ -46,6 +46,7 @@ Create `config/server.json` next to your `web/` directory, or pass `--config=pat
 | `webserver.streamTimeout` | 300 | Seconds a streaming response (`text/event-stream`, `X-Accel-Buffering: no`, or `Q_WebServer_State::setStreaming(true)`) -- or a request with `Accept: text/event-stream` before its first byte -- may run, instead of `requestTimeout`; the stream is then ended cleanly and its worker replaced (0 = no limit). See [workers.md](workers.md#streaming-responses) |
 | `webserver.streamShare` | 0.25 | Share of `webserver.workers` that requests for an event stream may hold at once (at least one); past it they are answered 503 with `Retry-After` (0 = refuse them all) |
 | `webserver.maxStreams` | 0 | The same cap as an absolute number of workers; 0 uses `streamShare` |
+| `webserver.maxQueue` | 256 | Requests that may wait for a free worker. Past it a request is answered 503 with `Retry-After` at once (0 = no limit). A queued request whose client has hung up is dropped (logged 499) instead of being handed to a worker |
 | `webserver.graphqlWs.paths` | `[]` | Paths where a WebSocket offering the subprotocol `graphql-transport-ws` is accepted and each subscription bridged to the application's event stream of the same path. See [websocket.md](websocket.md#graphql-subscriptions-graphql-transport-ws) |
 | `webserver.graphqlWs.initTimeout` | 10 | Seconds a client has to send `connection_init` (then close 4408) |
 | `webserver.graphqlWs.idleTimeout` | 60 | Seconds a connection may stay open without a subscription (0 = no limit) |

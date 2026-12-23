@@ -306,6 +306,28 @@ class Q_WebServer_Pool
 	protected $workerBuffers = array(); // index => partial response data
 	protected $watchers = array();      // index => Q_Evented watcher id
 	protected $pending = array();       // queued [client, parsed, scriptPath, responder]
+
+	/**
+	 * Q.webserver.maxQueue: how many requests may wait for a worker (0 = no
+	 * limit). Past it a request is answered 503 with Retry-After at once.
+	 *
+	 * The queue had no limit, and every request in it keeps its client's
+	 * connection open in the server. Under a crawler asking for slow pages
+	 * faster than the workers could render them it grew by the hundreds, and
+	 * the descriptors it held pushed new ones past FD_SETSIZE, where the
+	 * built-in event loop cannot watch them (Q_Evented_StreamSelect). A
+	 * visitor gains nothing from a place in a queue minutes long either:
+	 * the proxy in front gives up long before.
+	 * @property $maxQueue
+	 * @type {integer}
+	 */
+	public $maxQueue = 256;
+
+	/** Queued requests dropped because their client had gone, since the last report. */
+	protected $droppedGone = 0;
+	protected $droppedReportedAt = 0.0;
+	protected $refusedFull = 0;
+	protected $refusedReportedAt = 0.0;
 	protected $nextIndex = 0;
 	protected static $inputWrapperRegistered = false;
 
@@ -543,6 +565,7 @@ class Q_WebServer_Pool
 		$this->streamShare = min(1.0, max(0.0,
 			(float) Q_Config::get('Q', 'webserver', 'streamShare', 0.25)));
 		$this->maxStreams = max(0, (int) Q_Config::get('Q', 'webserver', 'maxStreams', 0));
+		$this->maxQueue = max(0, (int) Q_Config::get('Q', 'webserver', 'maxQueue', 256));
 
 		// Compat, the warm-up and the statics snapshot: see prepareRuntime().
 		$this->prepareParent();
@@ -568,6 +591,10 @@ class Q_WebServer_Pool
 		$pool = $this;
 		Q_Evented::repeat(2.0, function () use ($pool) {
 			$pool->reapPending();
+			// Queued requests whose client has gone: their descriptors are
+			// let go now, not when a worker would have rendered a page for
+			// no one.
+			$pool->prunePending();
 			$pool->sweepDeadIdle();
 		});
 		// Streams: a client that left, and streams past streamTimeout. Every
@@ -2437,10 +2464,132 @@ class Q_WebServer_Pool
 			$idle = $this->forkWorker();
 		}
 		if ($idle === null) {
+			if ($this->maxQueue > 0 and count($this->pending) >= $this->maxQueue) {
+				$this->prunePending();
+				if (count($this->pending) >= $this->maxQueue) {
+					$this->refuseQueueFull($client, $parsed, $responder);
+					return;
+				}
+			}
 			$this->pending[] = array($client, $parsed, $scriptPath, $responder);
 			return;
 		}
 		$this->sendTo($idle, $client, $parsed, $scriptPath, $responder);
+	}
+
+	/**
+	 * Whether the client of a queued HTTP/1.1 request is still there to be
+	 * answered. A peer that closed reads as end-of-file; PHP's feof() asks
+	 * the socket without waiting. A request that came over HTTP/2 (it has a
+	 * responder) shares its connection and is always kept.
+	 * @method clientWaiting
+	 * @static
+	 * @param {resource} $client
+	 * @param {callable|null} $responder
+	 * @return {boolean}
+	 */
+	static function clientWaiting($client, $responder = null)
+	{
+		if ($responder) return true;
+		return is_resource($client) and !@feof($client);
+	}
+
+	/**
+	 * The oldest queued request whose client is still waiting, taken off the
+	 * queue; null when there is none. Those whose client has gone are dropped
+	 * on the way.
+	 *
+	 * The queue used to be served in order whoever was left in it. A
+	 * crawler that gives up on a slow page after a few seconds -- or a proxy
+	 * in front that does -- left behind requests that each kept a worker busy
+	 * for the full length of the page, for nobody, while the requests behind
+	 * them waited and gave up in turn.
+	 * @method takePending
+	 * @return {array|null} [client, parsed, scriptPath, responder]
+	 */
+	protected function takePending()
+	{
+		while ($this->pending) {
+			$next = array_shift($this->pending);
+			if (self::clientWaiting($next[0], $next[3] ?? null)) return $next;
+			$this->dropGone($next);
+		}
+		return null;
+	}
+
+	/**
+	 * Drop every queued request whose client has gone.
+	 * @method prunePending
+	 * @return {integer} how many were dropped
+	 */
+	function prunePending()
+	{
+		if (!$this->pending) return 0;
+		$kept = array();
+		$dropped = 0;
+		foreach ($this->pending as $entry) {
+			if (self::clientWaiting($entry[0], $entry[3] ?? null)) {
+				$kept[] = $entry;
+			} else {
+				$this->dropGone($entry);
+				++$dropped;
+			}
+		}
+		$this->pending = $kept;
+		return $dropped;
+	}
+
+	/** Close a queued request whose client left, and log it (status 499). */
+	protected function dropGone(array $entry)
+	{
+		$client = $entry[0];
+		if (is_resource($client)) {
+			if (method_exists('Q_WebServer', 'closeClient')) Q_WebServer::closeClient((int) $client);
+			if (is_resource($client)) @fclose($client);
+		}
+		if (is_array($entry[1] ?? null) and method_exists('Q_WebServer', 'recordCompleted')) {
+			try {
+				Q_WebServer::recordCompleted($entry[1], 499, 0, 0, true);
+			} catch (\Throwable $e) {}
+		}
+		++$this->droppedGone;
+		$now = microtime(true);
+		if ($now - $this->droppedReportedAt >= 10.0) {
+			fwrite(STDERR, sprintf("  queue: %d queued request(s) dropped, their clients had gone\n",
+				$this->droppedGone));
+			$this->droppedGone = 0;
+			$this->droppedReportedAt = $now;
+		}
+	}
+
+	/**
+	 * Answer a request the queue has no room for: 503, come back shortly.
+	 * @method refuseQueueFull
+	 */
+	protected function refuseQueueFull($client, $parsed, $responder)
+	{
+		$headers = array('Retry-After' => '10');
+		if ($responder) {
+			call_user_func($responder, array('status' => 503,
+				'headers' => $headers + array('Content-Type' => 'text/html; charset=utf-8'),
+				'body' => Q_WebServer::renderErrorPage(503)));
+		} elseif (is_resource($client)) {
+			Q_WebServer::sendResponse($client, 503, Q_WebServer::renderErrorPage(503),
+				'text/html; charset=utf-8', $headers + array('Connection' => 'close'), self::isHead($parsed));
+			Q_WebServer::closeClient((int) $client);
+			if (is_resource($client)) @fclose($client);
+		}
+		if (method_exists('Q_WebServer', 'recordCompleted')) {
+			try { Q_WebServer::recordCompleted($parsed, 503, 0, 0, true); } catch (\Throwable $e) {}
+		}
+		++$this->refusedFull;
+		$now = microtime(true);
+		if ($now - $this->refusedReportedAt >= 10.0) {
+			fwrite(STDERR, sprintf("  queue: full (%d waiting, Q.webserver.maxQueue); %d request(s) answered 503\n",
+				count($this->pending), $this->refusedFull));
+			$this->refusedFull = 0;
+			$this->refusedReportedAt = $now;
+		}
 	}
 
 	protected function sendTo($index, $client, $parsed, $scriptPath, $responder = null)
@@ -2592,8 +2741,7 @@ class Q_WebServer_Pool
 			} elseif (is_resource($client)) {
 				Q_WebServer::refuseBody($client, (int) $client);
 			}
-			if ($this->pending) {
-				$next = array_shift($this->pending);
+			if (($next = $this->takePending()) !== null) {
 				$this->sendTo($index, $next[0], $next[1], $next[2], $next[3] ?? null);
 			}
 			return;
@@ -2839,8 +2987,7 @@ class Q_WebServer_Pool
 			Q_Evented::cancel($this->watchers[$index]);
 			unset($this->watchers[$index]);
 		}
-		if (!empty($this->pending)) {
-			$next = array_shift($this->pending);
+		if (($next = $this->takePending()) !== null) {
 			$this->dispatch($next[0], $next[1], $next[2], $next[3] ?? null);
 		}
 	}
@@ -2948,8 +3095,7 @@ class Q_WebServer_Pool
 		// Drain pending queue. A pool whose new workers have to boot first
 		// (portable) has no index to give yet; it drains the queue itself
 		// once the replacement has connected.
-		if ($newIdx !== null and !empty($this->pending)) {
-			$next = array_shift($this->pending);
+		if ($newIdx !== null and ($next = $this->takePending()) !== null) {
 			$this->sendTo($newIdx, $next[0], $next[1], $next[2], $next[3] ?? null);
 		}
 	}
@@ -3685,7 +3831,7 @@ class Q_WebServer_Pool
 		// Anything queued can go to the replacements now, rather than wait
 		// for a busy worker to finish.
 		while ($this->pending and ($idle = $this->findIdle()) !== null) {
-			$next = array_shift($this->pending);
+			if (($next = $this->takePending()) === null) break;
 			$this->sendTo($idle, $next[0], $next[1], $next[2], $next[3] ?? null);
 		}
 		return $dead;
