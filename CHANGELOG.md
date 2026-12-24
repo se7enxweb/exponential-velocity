@@ -67,6 +67,18 @@ edited down to what a reader actually needs.
 
 ## Unreleased
 
+### Fixed
+
+- **A worker whose database connection was cut failed every request it served until the server was restarted.**
+  Under an overloaded database the server ended the connections persistent workers kept; each such worker then failed
+  on the dead handle ("no connection to the server", "MySQL server has gone away") in every request it was given, while
+  the others went on, and on a small pool the 500s tripped the host's fallback. A worker whose uncaught exception (or
+  one before it) says a connection is gone is now replaced right after that answer (on by default). With
+  `Q.webserver.recycleAfterErrors` set (off by default), a worker that answers that many server errors in a row, 503
+  aside, is replaced too. The fresh worker holds no connection and opens its own. Settings
+  `Q.webserver.connectionLost.recycle` and `.patterns`; docs `docs/reset.md` ("A worker whose connection broke is
+  replaced"); test `tests/unit-worker-connection-lost-recycles.php`.
+
 ## v0.0.4.99 — the release carries its static binaries again
 
 2026-12-23

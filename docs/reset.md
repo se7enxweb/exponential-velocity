@@ -182,6 +182,53 @@ of memory. `tests/unit-worker-memory-bounded.php` holds both halves: hundreds
 of requests on one worker leave it with one buffer and an unchanged heap, and a
 ceiling it cannot stay under gets every request answered by a fresh worker.
 
+## A worker whose connection broke is replaced
+
+A persistent worker keeps what its requests leave in the process, and some of
+that is a connection: to a database, a connection pooler, a cache. When the
+other end goes away -- a restart, a failover, an overloaded server that ends
+its clients, an administrator's kill -- the worker does not know until it uses
+the handle, and an application that does not reconnect then fails on it in
+every request that worker serves, while the other workers go on. Nothing
+replaced it: it was alive, and its earlier answers had been good. On a site
+with four workers that was one request in four answered 500 until someone
+restarted the server, and enough of them to put the host into its fallback.
+
+Two checks end that, both in the worker, both answering the request first:
+
+- **The exception says so.** An uncaught exception whose message, or the
+  message of an exception before it (`getPrevious()`), is one the client
+  libraries give for a connection that was open and is gone -- MySQL and
+  MariaDB's "server has gone away" and "Lost connection", libpq's "no
+  connection to the server" and "server closed the connection unexpectedly",
+  PostgreSQL's administrator termination (`57P01`), PDO's `SQLSTATE[08...]`,
+  Oracle's ORA-03113/03114/03135/02396/00028/01012, Redis and Valkey's "went
+  away" and "read error on connection" -- replaces the worker after this
+  answer. A connection that cannot be opened at all is not in the list: a fresh
+  worker could not open it either. `Q.webserver.connectionLost.patterns` adds
+  messages; `Q.webserver.connectionLost.recycle` `false` turns the check off.
+
+      worker 12345 replaced after 811 requests: connection lost: SQLSTATE[HY000]: General error: 7 no connection to the server
+
+- **Errors in a row.** An application that catches the error itself and
+  renders its own error page gives the server nothing to read but the status.
+  With `Q.webserver.recycleAfterErrors` set (5 is a good value; the default
+  0 is off), after that many server errors in a row -- any 5xx but `503`,
+  which applications send on purpose and which neither counts nor ends the
+  run -- the worker is replaced. A good answer starts the count again, so a
+  page that fails by itself costs at most a fresh worker every few failures.
+  It is off by default because a burst of failures on every worker at once (a
+  PHP file rewritten in place while 8 clients include it) replaced them in
+  bursts, and some requests were answered with nothing meanwhile
+  (`tests/unit-race-include-rewrite.php`).
+
+The fresh worker is forked from the state the server had before any request
+(the zygote, see [workers.md](workers.md#forking-from-a-zygote)), which holds
+no connection, so it opens its own. An application that reconnects by itself
+is not affected: its requests succeed and nothing is counted.
+`tests/unit-worker-connection-lost-recycles.php` holds both checks and their
+off switches.
+
 ## Warming the pool in the parent, and the one trap in it
 
 The reset above runs *between requests*, and its baseline is a snapshot taken

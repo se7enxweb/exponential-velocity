@@ -1394,6 +1394,7 @@ class Q_WebServer_Pool
 		// an idle period gets a 502. There is no deadline on waiting for work.
 		stream_set_timeout($socket, 86400);
 		$handled = 0;
+		$errorRun = 0;
 
 		do {
 			// Read length-prefixed request
@@ -1435,6 +1436,15 @@ class Q_WebServer_Pool
 			self::$requestSocket = $socket;
 			if ($canPeak) memory_reset_peak_usage();
 			$resp = self::executeScript($req);
+			// A run of server errors: the worker answers this one and is
+			// replaced (recycleAfterErrors()). Counted here, in a local, because
+			// the statics of this class are put back after every request.
+			$errorRun = self::errorRun($errorRun, $resp['status'] ?? 200);
+			$errorLimit = self::recycleAfterErrors();
+			if (($resp['recycle'] ?? '') === '' and $errorLimit > 0 and $errorRun >= $errorLimit) {
+				$resp['recycle'] = sprintf('%d answers in a row were server errors (%d)',
+					$errorRun, (int) ($resp['status'] ?? 0));
+			}
 			if (self::$traceHook !== null) call_user_func(self::$traceHook, 'script ran, status ' . ($resp['status'] ?? '?')
 				. ', ' . strlen((string) ($resp['body'] ?? '')) . ' bytes');
 			self::$requestSocket = null;
@@ -1916,6 +1926,14 @@ class Q_WebServer_Pool
 				fwrite(STDERR, sprintf("  worker %d: uncaught %s at %s:%d\n",
 					getmypid(), get_class($e), $e->getFile(), $e->getLine()));
 			}
+			// A connection this worker kept (to a database, a cache) is gone:
+			// the worker answers this request and is replaced by a fresh one,
+			// which connects again, instead of failing on the dead handle
+			// for every request it serves from now on.
+			$lost = self::connectionLost($e);
+			if ($lost !== '' and self::$retireReason === '') {
+				self::$retireReason = 'connection lost: ' . $lost;
+			}
 			$__qPoolFailure = $e;
 		}
 		if (class_exists('Q_WebServer_Compat', false)) Q_WebServer_Compat::leave();
@@ -2008,7 +2026,8 @@ class Q_WebServer_Pool
 		// happens instead of being found as a machine out of memory.
 		$recycle = '';
 		if (self::$retireReason !== '') {
-			$recycle = 'asked by the application: ' . self::$retireReason;
+			$recycle = strncmp(self::$retireReason, 'connection lost: ', 17) === 0
+				? self::$retireReason : 'asked by the application: ' . self::$retireReason;
 			self::$retireReason = '';
 		} elseif (!Q_WebServer_Capture::balanced()) {
 			$recycle = 'output buffers did not return to the capture buffer'
@@ -2281,6 +2300,116 @@ class Q_WebServer_Pool
 
 	/** Why the application asked for this worker to be replaced, or ''. */
 	protected static $retireReason = '';
+
+	/**
+	 * What the client libraries say when a connection that was open is gone:
+	 * the server ended it (restart, failover, an idle or overload limit, an
+	 * administrator's kill) or the network dropped it. Matched without regard
+	 * to case against the message of an uncaught exception and of every
+	 * previous one. A connection that cannot be opened at all is not in the
+	 * list: a fresh worker could not open it either.
+	 */
+	const CONNECTION_LOST = array(
+		// MySQL, MariaDB (2006, 2013, 2055; mysqlnd's packet errors)
+		'server has gone away', 'lost connection to mysql server', 'lost connection to server',
+		'error while sending', 'error while reading', 'packets out of order',
+		// PostgreSQL (libpq), including through a pooler
+		'no connection to the server', 'server closed the connection unexpectedly',
+		'terminating connection due to administrator command', 'connection to server was lost',
+		'sqlstate[57p01]', 'sqlstate[57p02]', 'sqlstate[57p03]',
+		// SQL's connection exception class (PDO)
+		'sqlstate[08',
+		// Oracle (end-of-file on channel, not connected, lost contact, idle time, session killed)
+		'ora-03113', 'ora-03114', 'ora-03135', 'ora-02396', 'ora-00028', 'ora-01012',
+		// Redis, Valkey
+		'server went away', 'connection lost', 'read error on connection', 'socket error on read',
+	);
+
+	/**
+	 * Whether a throwable says a connection the worker had open is gone, and
+	 * which of its messages said so; '' when none did. CONNECTION_LOST plus
+	 * the strings in Q.webserver.connectionLost.patterns. Off with
+	 * Q.webserver.connectionLost.recycle false.
+	 *
+	 * @method connectionLost
+	 * @static
+	 * @param {Throwable} $e
+	 * @return {string} the matching message, shortened, or ''
+	 */
+	static function connectionLost($e)
+	{
+		static $patterns = null;
+		if ($patterns === null) {
+			$patterns = array();
+			if (Q_Config::get('Q', 'webserver', 'connectionLost', 'recycle', true) !== false) {
+				$extra = Q_Config::get('Q', 'webserver', 'connectionLost', 'patterns', array());
+				foreach (array_merge(self::CONNECTION_LOST, is_array($extra) ? $extra : array($extra)) as $p) {
+					if (is_string($p) and trim($p) !== '') $patterns[] = strtolower(trim($p));
+				}
+			}
+		}
+		for ($depth = 0; $e instanceof \Throwable and $depth < 10; ++$depth, $e = $e->getPrevious()) {
+			$message = strtolower((string) $e->getMessage());
+			foreach ($patterns as $p) {
+				if (strpos($message, $p) !== false) {
+					return substr(trim(preg_replace('/\s+/', ' ', $e->getMessage())), 0, 160);
+				}
+			}
+		}
+		return '';
+	}
+
+	/**
+	 * Q.webserver.recycleAfterErrors (default 0, off; 5 is a good value): after this
+	 * many server errors in a row -- 500, 502, 504 and the rest of the 5xx
+	 * answers but 503, which an application sends on purpose (maintenance, a
+	 * full queue) and which neither counts nor ends the run -- the worker
+	 * answers the last one and is replaced.
+	 *
+	 * A worker keeps what its requests leave in the process: a connection to
+	 * a database, a cache, a file. When one of those breaks in a way the
+	 * application does not notice, every later request of that worker fails
+	 * the same way, and nothing else replaces it -- its other requests went
+	 * well before, and it is still alive. A fresh worker starts from the state
+	 * the server had before any request, so it opens its own connections
+	 * again. A page that fails by itself costs at most a new worker every few
+	 * failures; any good answer starts the count again.
+	 *
+	 * Off by default: under many concurrent requests that all fail (a PHP file
+	 * rewritten in place while it is being included answers 500 for a moment)
+	 * the replacements came in bursts, and tests/unit-race-include-rewrite.php
+	 * saw requests answered with nothing while they did. connectionLost() needs
+	 * no setting and is on.
+	 *
+	 * @method recycleAfterErrors
+	 * @static
+	 * @return {integer}
+	 */
+	static function recycleAfterErrors()
+	{
+		static $limit = null;
+		if ($limit === null) {
+			$v = Q_Config::get('Q', 'webserver', 'recycleAfterErrors', 0);
+			$limit = ($v === false or $v === null or $v === '') ? 0 : max(0, (int) $v);
+		}
+		return $limit;
+	}
+
+	/**
+	 * The run of server errors after an answer with this status (pure).
+	 *
+	 * @method errorRun
+	 * @static
+	 * @param {integer} $run the run before it
+	 * @param {integer} $status
+	 * @return {integer}
+	 */
+	static function errorRun($run, $status)
+	{
+		$status = (int) $status;
+		if ($status === 503) return $run;   // neither an error of the worker nor a sign it is well
+		return ($status >= 500 and $status <= 599) ? $run + 1 : 0;
+	}
 
 	/**
 	 * Ask for the worker serving this request to be replaced after it

@@ -261,6 +261,8 @@ A worker answers the request it has, and is then replaced by a fresh fork, when:
 | Its heap has grown past the memory ceiling. | `workerMemoryCeiling` (see [reset.md](reset.md#a-worker-that-grows-is-replaced)) |
 | Its output buffers were left unbalanced. | — |
 | The application asked for it with `Q_WebServer_Pool::retireAfterResponse($reason)`. | — (see [reset.md](reset.md#code-that-can-run-only-once-per-process)) |
+| An uncaught exception says a connection it kept is gone (a database or cache client's "connection lost" message). | `connectionLost` (see [reset.md](reset.md#a-worker-whose-connection-broke-is-replaced)) |
+| It answered `recycleAfterErrors` server errors in a row (5xx but `503`). | `recycleAfterErrors` (`0`, off) |
 
 Each replacement is logged with its reason.
 
@@ -470,6 +472,9 @@ Every setting, with its default. All are under `Q.webserver`.
 | `maxStreams` | `0` | Workers event streams may hold at once, instead of `streamShare`. `0` uses the share. |
 | `retryWithin` | `10` | Seconds after a request reached its worker within which a `GET`, `HEAD` or `OPTIONS` whose worker died without answering is run again once. |
 | `workerMemoryCeiling` | `256`, or ¾ of `memory_limit` if lower | Heap size in MB past which a worker is replaced. `0` turns it off. |
+| `recycleAfterErrors` | `0` | Server errors in a row (5xx but `503`) after which a worker is replaced; `0` is off. |
+| `connectionLost.recycle` | `true` | Replace a worker whose uncaught exception says a connection it kept is gone. |
+| `connectionLost.patterns` | `[]` | More messages, matched without regard to case, that mean a lost connection, next to the built-in list. |
 | `trimMemory` | `false` | Hand the memory manager's cached chunks back to the system after each request (see [configuration.md](configuration.md)). |
 | `forkPerRequest` | `false` | One request per worker, then a fresh fork. |
 | `zygote` | `true` | Fork workers started after the pool from a zygote, so they inherit no visitor's connection. `false` forks them from the server as before. See [Forking from a zygote](#forking-from-a-zygote). |
