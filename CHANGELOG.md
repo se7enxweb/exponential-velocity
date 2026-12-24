@@ -67,6 +67,10 @@ edited down to what a reader actually needs.
 
 ## Unreleased
 
+## v0.0.4.100 — a worker whose database connection was cut is replaced instead of failing every request
+
+2026-12-24
+
 ### Fixed
 
 - **A worker whose database connection was cut failed every request it served until the server was restarted.**
