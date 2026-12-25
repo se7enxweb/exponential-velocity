@@ -602,6 +602,13 @@ class Q_WebServer_Pool
 		Q_Evented::repeat(1.0, function () use ($pool) {
 			$pool->superviseStreams();
 		});
+		// Files the warm-up loaded that changed since (WarmupStamp): logged, so a
+		// change that needs a restart does not look as if it did nothing.
+		Q_Evented::repeat(10.0, function () {
+			if (class_exists('Q_WebServer_WarmupStamp', false)) {
+				Q_WebServer_WarmupStamp::check();
+			}
+		});
 		if ($this->spareWorkers > 0) {
 			Q_Evented::repeat(min(10.0, max(1.0, $this->idleTimeout / 4)), function () use ($pool) {
 				$pool->retireIdleExtras();
@@ -797,6 +804,10 @@ class Q_WebServer_Pool
 			if (class_exists('Q_WebServer_RunAs', false) and Q_Config::get('Q', 'webserver', 'warmupAsUser', true) !== false) {
 				$__inner = $__run;
 				$__run = static function ($f) use ($__inner) { return Q_WebServer_RunAs::asUser(function () use ($__inner, $f) { return $__inner($f); }); };
+			}
+			// Files the warm-up names as needing a restart when they change: see WarmupStamp.
+			if (!class_exists('Q_WebServer_WarmupStamp', false) && is_file(__DIR__ . '/WarmupStamp.php')) {
+				require_once __DIR__ . '/WarmupStamp.php';
 			}
 			// What a failed warm-up has to leave behind: see WarmupGuard.
 			$guardFile = __DIR__ . '/WarmupGuard.php';

@@ -67,6 +67,14 @@ edited down to what a reader actually needs.
 
 ## Unreleased
 
+### Added
+
+- **A file the warm-up loaded and that changes afterwards is logged as "warm-up stale".** The warm-up script names
+  such files with `Q_WebServer_WarmupStamp::watch($file, $label)` (a generated class map, a compiled settings array);
+  the parent checks them every ten seconds, at the cost of one stat per file, and logs each change once per new
+  content, naming the file and saying that a restart is needed. Nothing is reloaded. Exponential's warm-up watches its
+  class override array.
+
 ## v0.0.4.100 — a worker whose database connection was cut is replaced instead of failing every request
 
 2026-12-24
