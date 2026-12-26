@@ -26,15 +26,30 @@ New-Item -ItemType Directory -Force -Path $tmp | Out-Null
 foreach ($t in $tests) {
     $out = Join-Path $tmp "$($t.BaseName).txt"
     $sw = [Diagnostics.Stopwatch]::StartNew()
-    $p = Start-Process -FilePath $Php -ArgumentList @(Quote $t.FullName) -PassThru -NoNewWindow `
-        -RedirectStandardOutput $out -RedirectStandardError "$out.err" -WorkingDirectory $script:repo
-    # Without the handle taken now, ExitCode reads as null once the process has ended.
-    $null = $p.Handle
+    # Started through Process.Start, not Start-Process: Start-Process gives back
+    # an object whose ExitCode reads as null when the process has already ended
+    # before its handle is taken, and a 0.1 s skip was then counted as a failure.
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $Php
+    $psi.Arguments = (Quote $t.FullName)
+    $psi.WorkingDirectory = $script:repo
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $p = [System.Diagnostics.Process]::Start($psi)
+    $stdout = $p.StandardOutput.ReadToEndAsync()
+    $stderr = $p.StandardError.ReadToEndAsync()
     $result = "pass"
     if (-not $p.WaitForExit($Timeout * 1000)) {
         & taskkill.exe /PID $p.Id /T /F 2>&1 | Out-Null
+        $p.WaitForExit(10000) | Out-Null
         $result = "timeout"
-    } elseif ($p.ExitCode -ne 0) { $result = "fail" }
+    } else {
+        if ($p.ExitCode -ne 0) { $result = "fail" }
+    }
+    if ($stdout.Wait(10000)) { Set-Content -Path $out -Value $stdout.Result -NoNewline } else { Set-Content -Path $out -Value "" }
+    if ($stderr.Wait(10000)) { Set-Content -Path "$out.err" -Value $stderr.Result -NoNewline } else { Set-Content -Path "$out.err" -Value "" }
     $last = (Get-Content $out, "$out.err" -ErrorAction SilentlyContinue | Where-Object { $_.Trim() -ne "" } | Select-Object -Last 1)
     $rows += [pscustomobject]@{ Test = $t.Name; Result = $result; Seconds = [Math]::Round($sw.Elapsed.TotalSeconds, 1); Listed = ($listed -contains $t.Name); Last = "$last" }
     Write-Host ("  {0,-8} {1,-58} {2,6}s  {3}" -f $result.ToUpper(), $t.Name, [Math]::Round($sw.Elapsed.TotalSeconds, 1), $last)
