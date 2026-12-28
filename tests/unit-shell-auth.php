@@ -145,7 +145,7 @@ if ($port) {
 
 // A session signed in with the default key must change it first.
 $base2 = sys_get_temp_dir() . DS . 'qbix-shell-auth-d-' . getmypid();
-list($proc2, $port2) = start($base2, array());
+list($proc2, $port2) = start($base2, array('panel' => array('defaultLocalOnly' => false)));
 if ($port2) {
 	$s = login($port2, 'panel'); $tok2 = (string) ($s['token'] ?? '');
 	check('the default key signs in, marked must-change', array($tok2 !== '', !empty($s['mustChange'])), array(true, true));

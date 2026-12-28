@@ -314,7 +314,7 @@ if ($srv and $srv[1]) {
 // Each protocol starts from no password file. The remote addresses differ
 // per step so the lockout (5 failures per address) never gets in the way.
 $baseC = setupSite('c');
-$srv = startServer($baseC, array());
+$srv = startServer($baseC, array('panel' => array('defaultLocalOnly' => false)));
 check('server C started', $srv !== null && $srv[1] > 0, true);
 $strong = 'Ch4#Nq8!Wz2@Kv6Pt';
 if ($srv and $srv[1]) {
@@ -378,14 +378,14 @@ if ($srv and $srv[1]) {
 
 // ── Server D: the default accepted only from this machine ───────
 $baseD = setupSite('d');
-$srv = startServer($baseD, array('panel' => array('defaultLocalOnly' => true)));
+$srv = startServer($baseD, array());
 check('server D started', $srv !== null && $srv[1] > 0, true);
 if ($srv and $srv[1]) {
 	list($procD, $port, $tls) = $srv;
 	foreach ($protocols as $label => $fn) {
 		$p = $portFor($fn, $port, $tls);
 		list($st) = $fn($p, $remote, 'GET', '/Q/panel');
-		check("D, $label, remote: with defaultLocalOnly the default gives no remote access", $st, 403);
+		check("D, $label, remote: unless defaultLocalOnly is false the default gives no remote access", $st, 403);
 		list($st) = $fn($p, $remote, 'POST', '/Q/api/auth/login', json_encode(array('password' => 'panel')));
 		check("D, $label, remote: ...and the default does not sign in", $st, 403);
 		list($st, , $b) = $fn($p, $local, 'POST', '/Q/api/auth/login', json_encode(array('password' => 'panel')));
