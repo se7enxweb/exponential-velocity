@@ -147,6 +147,7 @@ class Q_WebServer_Panel_Store
 		$euid = self::euid();
 		$p = dirname($path);
 		for ($i = 0; $i < 64; ++$i) {
+			clearstatcache(true, $p);
 			$st = @lstat($p);
 			if ($st === false) { $why = "$p does not exist"; return false; }
 			if (($st['mode'] & 0170000) === 0120000) { $why = "$p is a symbolic link"; return false; }
@@ -176,6 +177,7 @@ class Q_WebServer_Panel_Store
 	static function dirTrusted($dir, $create, &$why)
 	{
 		$euid = self::euid();
+		clearstatcache(true, $dir);
 		$st = @lstat($dir);
 		if ($st === false) {
 			if (!$create) { $why = "$dir does not exist"; return false; }
@@ -189,6 +191,7 @@ class Q_WebServer_Panel_Store
 				if (!@mkdir($m, 0700) and !is_dir($m)) { umask($old); $why = "cannot create $m"; return false; }
 			}
 			umask($old);
+			clearstatcache(true, $dir);
 			$st = @lstat($dir);
 			if ($st === false) { $why = "cannot create $dir"; return false; }
 		}
@@ -214,6 +217,7 @@ class Q_WebServer_Panel_Store
 	 */
 	static function fileTrusted($file, &$why)
 	{
+		clearstatcache(true, $file);
 		$st = @lstat($file);
 		if ($st === false) return true;
 		if (($st['mode'] & 0170000) === 0120000) { $why = "$file is a symbolic link"; return false; }
@@ -315,6 +319,7 @@ class Q_WebServer_Panel_Store
 		for ($try = 0; $try < 5; ++$try) {
 			$why = null;
 			if (!self::fileTrusted($file, $why)) { self::log($why); return null; }
+			clearstatcache(true, $file);
 			$st = @lstat($file);
 			if ($st === false) return null;
 			$h = @fopen($file, 'rb');

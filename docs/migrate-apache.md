@@ -16,7 +16,8 @@ sudo systemctl stop apache2  # or httpd
 
 **No directive of a `.htaccess` file takes effect.** That includes passwords (`AuthType`, `Require`) and every rewrite
 rule, those that block an address with `[F]` too: a folder that only a `.htaccess` protects is open until its rule is
-in the settings. The `.htaccess` file itself is never sent to a visitor (403).
+in the settings. The `.htaccess` file itself is never sent to a visitor (403). When the server starts, it names each site
+whose document root has a `.htaccess` with such rules and whose settings have none (from v0.0.4.101).
 
 What works without any setting is the front controller: an address that is no file goes to `index.php` in the document
 root. That is all the `.htaccess` files of WordPress, Laravel, Drupal and Joomla need for their normal pages. Read

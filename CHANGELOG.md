@@ -67,16 +67,11 @@ edited down to what a reader actually needs.
 
 ## Unreleased
 
-### Added
-
-- **The start names each site whose `.htaccess` has rules the settings do not have**, one line per site, with their
-  number. The server does not read the file ([docs/migrate-apache.md](docs/migrate-apache.md)).
-
 ## v0.0.4.101 — rules for folders and the server's own addresses hold for every way of asking
 
 **Who should update: everyone, and soon if one of these is true.** Visitors reach the server without a proxy in front.
 A site has a password or a closed folder (`access.auth`, `access.deny`). `Q.internal.secret` is not set. The panel
-still has its first password.
+still has its first password. The server runs on PHP 8.0. A site came from Apache with rules in a `.htaccess` file.
 
 A folder's password and its refusals now hold however an address is written and whichever host name it is asked under.
 The server's own addresses under `/Q/` answer visitors only where they are meant for visitors.
@@ -85,8 +80,19 @@ The server's own addresses under `/Q/` answer visitors only where they are meant
 `/Q/docs`, `/Q/trust`, `/Q/cluster/status`, `/Q/api/images/zip`, and any address of an application below `/Q/`. The
 panel's first password works only on the machine itself. An event sent by another server needs the shared secret.
 
+**Rules in a `.htaccess` file are not applied, and never were**, although our pages said that rewrite rules work. That
+includes rules that block a folder or ask for a password. The pages are corrected and show the settings to use instead
+([docs/migrate-apache.md](docs/migrate-apache.md#the-three-common-cases)); the start now names the sites concerned.
+
+**On PHP 8.0, choose the panel's password again after the update** if it no longer works: it could be lost.
+
 ### Added
 
+- **The start names each site whose `.htaccess` has rules the settings do not have**, one line per site, with their
+  number. The server does not read the file; the settings that take its place are in
+  [docs/migrate-apache.md](docs/migrate-apache.md).
+- **Documentation of password protection** ([docs/password-protection.md](docs/password-protection.md)), and Velocity in
+  short ([docs/facts.md](docs/facts.md)).
 - **A file the warm-up loaded and that changes afterwards is logged as "warm-up stale".** The warm-up script names
   such files with `Q_WebServer_WarmupStamp::watch($file, $label)` (a generated class map, a compiled settings array);
   the parent checks them every ten seconds, at the cost of one stat per file, and logs each change once per new
@@ -122,6 +128,12 @@ Read these before you upgrade:
   file.** A check by address on a site that has a password for everything gets 401; `/Q/health` is not affected.
 - **A changed password file counts at once.**
 - **Resized and converted images are kept per site.** They are made anew once.
+
+### Fixed
+
+- **PHP 8.0: settings saved in the panel by two workers at once are all kept.** PHP 8.0 remembers the last file it
+  looked at, also after another process has replaced it, so a worker could take the panel's file for unreadable and
+  write a new one without the password and the settings.
 
 ## v0.0.4.100 — a worker whose database connection was cut is replaced instead of failing every request
 
