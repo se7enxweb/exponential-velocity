@@ -43,19 +43,18 @@ with examples that pass and fail, are in [passwords.md](passwords.md).
 
 ### Locking the default down
 
-While no password has been chosen, anyone who reaches `/Q/panel` and knows the
-default can sign in first and choose the password themselves. On a server
-reachable from the internet, do one of these before it goes live:
+While no password has been chosen, the default is accepted only from this machine
+(or with the dashboard token). What can be set:
 
 | Setting | Effect |
 |---|---|
 | Choose the password straight away | The default stops working the moment a password is stored. |
-| `Q.panel.defaultLocalOnly: true` | The default is accepted only from this machine (or with the dashboard token). |
+| `Q.panel.defaultLocalOnly: false` | The default is accepted from anywhere: whoever signs in first chooses the password. For a server that is set up from outside, on a network you trust. |
 | `Q.panel.defaultPassword: null` | No default at all. The first password is then set from this machine, with the dashboard token, or on the command line. |
 | `Q.panel.defaultPassword: "something else"` | A default of your own, e.g. from a provisioning system. It is treated exactly like `panel`: one use, then a forced change. |
 
 ```json
-{ "Q": { "panel": { "defaultLocalOnly": true } } }
+{ "Q": { "panel": { "defaultPassword": null } } }
 ```
 
 ---
@@ -93,7 +92,7 @@ All under `Q.panel`:
 | Setting | Default | Meaning |
 |---|---|---|
 | `defaultPassword` | `"panel"` | The one-use default. `null` or `""` switches it off. |
-| `defaultLocalOnly` | `false` | Accept the default only from this machine or with the dashboard token. |
+| `defaultLocalOnly` | `true` | Accept the default only from this machine or with the dashboard token. |
 | `remote` | `false` | Let any visitor reach the panel and, with the default switched off, set the first password. Leave it off on a public server. |
 
 The rest -- bcrypt cost, lockout, sessions, where credentials are kept -- is in

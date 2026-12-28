@@ -161,13 +161,13 @@ class Q_WebServer_Panel_Auth
 
 	/**
 	 * Whether the default key is accepted for this request: it is in force,
-	 * and -- with Q.panel.defaultLocalOnly -- the request comes from this
+	 * and -- unless Q.panel.defaultLocalOnly is false -- the request comes from this
 	 * machine or carries the dashboard token.
 	 */
 	static function defaultAllowedFor($parsed)
 	{
 		if (!self::defaultInForce()) return false;
-		if (!Q_Config::get('Q', 'panel', 'defaultLocalOnly', false)) return true;
+		if (!Q_Config::get('Q', 'panel', 'defaultLocalOnly', true)) return true;
 		return Q_WebServer_Panel::isLocal($parsed) || Q_WebServer::hasAdminCredential($parsed);
 	}
 

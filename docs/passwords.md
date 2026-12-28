@@ -87,24 +87,23 @@ Under `Q.panel`:
 | `passwordMinDistinct` | `10` | Minimum different characters. May be raised, never lowered. |
 | `passwordMinBits` | `80` | Minimum estimated strength in bits. May be raised, never lowered. |
 | `defaultPassword` | `"panel"` | The default key; `null` or `""` switches it off. |
-| `defaultLocalOnly` | `false` | Accept the default key only from this machine or with the dashboard token. |
+| `defaultLocalOnly` | `true` | Accept the default key only from this machine or with the dashboard token. |
 
 A minimum set below its floor is ignored, and the server logs a warning saying so.
 
 ### The default key, and changing it on first sign-in
 
-Until a password is chosen, the panel signs in with the default key, `panel` -- from
-anywhere, so a server can be set up from outside. The sign-in page says so. The
+Until a password is chosen, the panel signs in with the default key, `panel`, from
+this machine or with the dashboard token. The sign-in page says so. The
 session it gives can do only one thing: change the password. Every other API call is
 refused with `403 {"error":"change the default password first","mustChange":true}`
 until the new password is accepted, and the page shows nothing but the change form.
 The new password must pass every rule above, which the default key itself of course
 does not.
 
-**While the default is unchanged, anyone who knows it can sign in first** and choose
-the password. Change it as soon as the server is up, set one beforehand with
-`qbixctl panel:password`, or set `Q.panel.defaultLocalOnly` so the default works only
-from the server itself. With `Q.panel.defaultPassword` set to `null` the default is
+Set a password beforehand with `qbixctl panel:password`. With
+`Q.panel.defaultLocalOnly` set to `false` the default works from anywhere, and whoever
+signs in first chooses the password. With `Q.panel.defaultPassword` set to `null` the default is
 off altogether: the first password is then set from this machine, with the dashboard
 token, or on the command line.
 

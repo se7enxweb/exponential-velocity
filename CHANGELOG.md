@@ -75,6 +75,31 @@ edited down to what a reader actually needs.
   content, naming the file and saying that a restart is needed. Nothing is reloaded. Exponential's warm-up watches its
   class override array.
 
+### Changed
+
+Read these before you upgrade:
+
+- **The panel's default key works only from the server itself**, or with the dashboard token, until a password is
+  chosen. To set a server up from outside, choose the password on it first (`qbixctl panel:password --root=<document
+  root>`). `Q.panel.defaultLocalOnly: false` accepts the default from anywhere.
+- **"This machine" means a program on the machine, not a visitor who comes through a proxy on it.** A request that
+  carries a forwarding header or asks for a site's host name needs the dashboard token or a panel session. A monitor
+  on the machine that asks for `/Q/metrics` asks for `127.0.0.1` or `localhost`. `Q.dashboard.local: false` asks
+  this machine for a credential too.
+- **Addresses under `/Q/` answer an administrator, except those meant for visitors** (`docs/dashboard.md`, "Who can
+  reach the other addresses"). `/Q/docs`, `/Q/trust`, `/Q/cluster/status` and `/Q/api/images/zip` are among those
+  that now need a credential from outside, and so does a route of an application below `/Q/`.
+  `Q.webserver.builtin.visitors` opens an address.
+- **An event sent to `/Q/event` is signed, carries its time and names a handler of the application.** Set the same
+  `Q.internal.secret` on servers that send each other events. Without one, only the machine itself can send an event.
+  An event is taken once and for five minutes (`Q.internal.maxAge`), so the servers' clocks have to agree.
+- **One path for the rules and for the file that is served.** A "+" in an address is a plus, as in Apache. A request
+  target that does not begin with "/" is answered 400, apart from `http://host/path` and `OPTIONS *`; one with "#" too.
+- **A host name without an entry in `Q.webserver.hosts` follows the access rules of the site whose folder holds the
+  file.** A check by address on a site that has a password for everything gets 401; `/Q/health` is not affected.
+- **A changed password file counts at once.**
+- **Resized and converted images are kept per site.** They are made anew once.
+
 ## v0.0.4.100 — a worker whose database connection was cut is replaced instead of failing every request
 
 2026-12-24

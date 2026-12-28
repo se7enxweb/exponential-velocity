@@ -468,6 +468,28 @@ class Q
 	}
 
 	/**
+	 * Whether an event has a handler of the application: a file in one of the
+	 * handlers/ directories, or an entry in Q/handlersBeforeEvent,
+	 * Q/handlersAfterEvent or Q/handlersUsingRemote. Asked before an event is
+	 * fired whose name came from a client.
+	 * @method hasHandler
+	 * @static
+	 * @param {string} $eventName
+	 * @return {boolean}
+	 */
+	static function hasHandler($eventName)
+	{
+		if (!is_string($eventName) or !preg_match('#^[A-Za-z0-9_\-]+(?:/[A-Za-z0-9_\-]+)*$#D', $eventName)) return false;
+		foreach (array('handlersBeforeEvent', 'handlersAfterEvent', 'handlersUsingRemote', 'handlersRemote') as $k) {
+			if (Q_Config::get('Q', $k, $eventName, null)) return true;
+		}
+		foreach (self::$paths as $base) {
+			if (is_file($base . DS . 'handlers' . DS . str_replace('/', DS, $eventName) . '.php')) return true;
+		}
+		return false;
+	}
+
+	/**
 	 * Execute a handler function. Loads from handlers/ directory if needed.
 	 * If $eventName starts with http:// or https://, POSTs params as JSON
 	 * to that URL (remote handler / webhook).

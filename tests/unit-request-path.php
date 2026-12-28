@@ -165,7 +165,7 @@ $tls = rh_free_port();
 $GLOBALS['rh_extra_args'] = array('--https-port=' . $tls);
 $port = rh_start('path', array('Q' => array(
 	'web' => array('http2' => array('enabled' => true)),
-	'webserver' => array('hosts' => $hosts),
+	'webserver' => array('hosts' => $hosts, 'builtin' => array('visitors' => array('/Q/api/images/zip' => true))),
 )), 2);
 $GLOBALS['rh_extra_args'] = array();
 

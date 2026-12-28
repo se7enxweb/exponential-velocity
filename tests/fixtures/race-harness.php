@@ -200,6 +200,8 @@ function rh_start($name, $config = array(), $workers = 3, $withPid = true)
 	$cmd = array(PHP_BINARY, __DIR__ . '/../../sbin/qbixserver.php',
 		'--config=' . "$base/$name.json", '--root=' . $root,
 		'--port=' . $port, '--workers=' . (int) $workers);
+	// Reachable from this machine only, unless the test names a host itself.
+	if (!preg_grep('/^--host=/', $GLOBALS['rh_extra_args'] ?? array())) $cmd[] = '--host=127.0.0.1';
 	if ($withPid) $cmd[] = '--pid=' . "$base/$name.pid";
 	// Extra command-line options a test needs (e.g. --https-port=N).
 	foreach ($GLOBALS['rh_extra_args'] ?? array() as $a) $cmd[] = (string) $a;

@@ -1479,6 +1479,7 @@ class Q_WebServer
 					'body' => $request['body'] ?? '',
 					'clientIp' => $clientIp,
 					'_remoteAddr' => $clientIp,
+					'_directIp' => $directIp,
 					'cookies' => isset($request['headers']['cookie'])
 						? self::parseCookieHeader($request['headers']['cookie']) : array(),
 					// The server's own routes only; the rest goes to a worker below.
@@ -3432,6 +3433,9 @@ class Q_WebServer
 		$method = $parsed['method'];
 		$path = $parsed['path'];
 
+		// The server's own addresses, for whom they are meant (Q_WebServer_Builtin).
+		if (($refused = Q_WebServer_Builtin::refusal($parsed)) !== null) return $refused;
+
 		// Reverse cache check (before any dispatch)
 		$cached = Q_WebServer_Cache::get($parsed);
 		if ($cached) {
@@ -4050,6 +4054,9 @@ class Q_WebServer
 		$ruled = Q_WebServer_HostRules::apply($parsed);
 		if ($ruled !== null) return self::sendRuled($client, $ruled, $method);
 		$path = $parsed['path'];
+
+		// The server's own addresses, for whom they are meant (Q_WebServer_Builtin).
+		if (($refused = Q_WebServer_Builtin::refusal($parsed)) !== null) return self::sendRuled($client, $refused, $method);
 
 		// A suspended or disabled domain, or one of its redirects, is answered
 		// here, before the reverse cache could serve a page stored earlier.
@@ -7582,11 +7589,17 @@ WORKER;
 	}
 
 	/**
-	 * Whether a request comes from this machine.
+	 * Whether a request comes from this machine itself, not through a proxy on it.
 	 *
-	 * Taken from the address the server resolved for the request (the
-	 * connection's, or a trusted proxy's forwarded one). An address that is
-	 * missing or unknown counts as remote: the admin surface fails closed.
+	 * The connection's own address and the one resolved for the request are both
+	 * this machine's; no header says that the request was passed on; and it asks
+	 * for this machine by name (localhost, 127.0.0.1, ::1), not for a site, as a
+	 * request relayed for a visitor does. An address that is missing or unknown
+	 * counts as remote: the admin surface fails closed.
+	 *
+	 * A proxy on this machine that passes neither the visitor's address nor the
+	 * host asked for cannot be told from a program on it. Behind such a one, set
+	 * Q.dashboard.local to false: then only a credential counts.
 	 *
 	 * @method isLocalRequest
 	 * @static
@@ -7595,8 +7608,33 @@ WORKER;
 	 */
 	static function isLocalRequest($parsed)
 	{
+		$own = array('127.0.0.1', '::1', '::ffff:127.0.0.1');
 		$ip = (string) ($parsed['clientIp'] ?? $parsed['_remoteAddr'] ?? '');
-		return $ip === '127.0.0.1' || $ip === '::1' || $ip === '::ffff:127.0.0.1';
+		if (!in_array($ip, $own, true)
+			or !in_array((string) ($parsed['_directIp'] ?? $ip), $own, true)) return false;
+		if (Q_Config::get('Q', 'dashboard', 'local', true) === false) return false;
+		$h = (array) ($parsed['headers'] ?? array());
+		foreach (array('forwarded', 'via', 'x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'x-forwarded-port',
+			'x-forwarded-server', 'x-real-ip', 'x-client-ip', 'true-client-ip', 'cf-connecting-ip', 'cf-ray',
+			strtolower((string) Q_Config::get('Q', 'webserver', 'proxy', 'headers', 'ip', 'x-forwarded-for'))) as $name) {
+			if (isset($h[$name])) return false;
+		}
+		if (!isset($h['host'])) return true;
+		$host = trim(Q_WebServer_HostRules::hostName((string) $h['host']), '[]');
+		return $host === 'localhost' or in_array($host, $own, true);
+	}
+
+	/**
+	 * Whether a path names a file the site itself has below its document root.
+	 * @method isSiteFile
+	 * @static
+	 * @param {string} $path
+	 * @return {boolean}
+	 */
+	static function isSiteFile($path)
+	{
+		$fsPath = self::resolveStatic($path);
+		return (bool) ($fsPath and is_file($fsPath) and self::insideRoot($fsPath));
 	}
 
 	/**
@@ -9532,6 +9570,8 @@ WORKER;
 		// or Q.sig in body (Q_Utils::sign convention). Either is valid.
 		// Without Q.internal.secret the sender signs with this machine's own
 		// (Q_Utils::generateLocalSecret()), so only this machine can send one.
+		// It is as old as its "_timestamp" says, at most Q.internal.maxAge seconds
+		// (300), and is taken once.
 		$secret = Q_Config::get('Q', 'internal', 'secret', null);
 		$hasSecret = is_string($secret) && $secret !== '';
 		if (!$hasSecret && !self::isLocalRequest($parsed)) {
@@ -9547,9 +9587,23 @@ WORKER;
 				'body' => json_encode(array('error' => 'Invalid signature')),
 				'headers' => array('Content-Type' => 'application/json'));
 		}
+		$maxAge = min(self::$seenMessageTTL - 1, max(1, (int) Q_Config::get('Q', 'internal', 'maxAge', 300)));
+		$sent = $body['_timestamp'] ?? null;
+		if (!is_numeric($sent) || abs(time() - (int) $sent) > $maxAge) {
+			return array('status' => 401,
+				'body' => json_encode(array('error' => 'Message too old, or without its _timestamp')),
+				'headers' => array('Content-Type' => 'application/json'));
+		}
+		if (!Q::hasHandler($body['event'])) {
+			return array('status' => 404,
+				'body' => json_encode(array('error' => 'Unknown event')),
+				'headers' => array('Content-Type' => 'application/json'));
+		}
 
 		// Per-message loop prevention
-		$msgId = $body['_msgId'] ?? '';
+		// One without an id is known by its signature.
+		$msgId = (string) ($body['_msgId'] ?? '');
+		if ($msgId === '') $msgId = hash_hmac('sha256', $parsed['body'], $secret);
 		if ($msgId) {
 			// Evict expired entries
 			$now = time();

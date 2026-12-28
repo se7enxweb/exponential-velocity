@@ -156,13 +156,11 @@ class Q_WebServer_Panel
 	const SETUP_REFUSED_TEXT = 'The panel password can be set here only from the server itself. Set it on the server with: qbixctl panel:password --root=<document root> (the same --root the server runs with), then sign in here.';
 
 	/**
-	 * Whether this request's client is this machine. An empty address is a
-	 * Unix-socket client, which is local too.
+	 * Whether this request's client is this machine itself: Q_WebServer::isLocalRequest().
 	 */
 	static function isLocal($parsed)
 	{
-		$ip = (string) ($parsed['clientIp'] ?? $parsed['_remoteAddr'] ?? '');
-		return $ip === '' or Q_WebServer::isLocalRequest($parsed);
+		return Q_WebServer::isLocalRequest($parsed);
 	}
 
 	/**

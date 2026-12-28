@@ -585,7 +585,11 @@ class Q_WebSocket
 				$event = $msg['event'] ?? '';
 				if ($event === '_disconnect') break;
 
-				$mapped = Q_Config::get('Q', 'webserver', 'sockets', 'events', $event, $event);
+				// A name from the visitor: an event the site has a handler for, or none.
+				if (!is_string($event)) continue;
+				$mapped = Q_Config::get('Q', 'webserver', 'sockets', 'events', $event, null);
+				if ($mapped === null and Q::hasHandler($event)) $mapped = $event;
+				if ($mapped === null) continue;
 				Q_Socket::$_ack = isset($msg['ack']) ? $msg['ack'] : null;
 
 				$result = null;
