@@ -67,6 +67,19 @@ edited down to what a reader actually needs.
 
 ## Unreleased
 
+## v0.0.4.101 — rules for folders and the server's own addresses hold for every way of asking
+
+**Who should update: everyone, and soon if one of these is true.** Visitors reach the server without a proxy in front.
+A site has a password or a closed folder (`access.auth`, `access.deny`). `Q.internal.secret` is not set. The panel
+still has its first password.
+
+A folder's password and its refusals now hold however an address is written and whichever host name it is asked under.
+The server's own addresses under `/Q/` answer visitors only where they are meant for visitors.
+
+**What needs a sign-in now, from anywhere but the machine itself** (the dashboard token or a panel session):
+`/Q/docs`, `/Q/trust`, `/Q/cluster/status`, `/Q/api/images/zip`, and any address of an application below `/Q/`. The
+panel's first password works only on the machine itself. An event sent by another server needs the shared secret.
+
 ### Added
 
 - **A file the warm-up loaded and that changes afterwards is logged as "warm-up stale".** The warm-up script names
