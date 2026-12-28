@@ -1,6 +1,6 @@
 # Migrating from Apache
 
-If you have an existing Apache + mod_php or Apache + php-fpm setup, Velocity replaces both. The URL rewriting in your `.htaccess` files works without changes; the rest of what an `.htaccess` does is written into the server's configuration (below).
+If you have an existing Apache + mod_php or Apache + php-fpm setup, Velocity replaces both. Pages behind a front controller (`index.php`) work at once; what else a `.htaccess` file does is written into the server's settings (below).
 
 ## Quick start
 
@@ -14,20 +14,72 @@ sudo systemctl stop apache2  # or httpd
 
 ## .htaccess compatibility
 
-When it routes a request to PHP, the server reads the application's `.htaccess`
-files for their mod_rewrite directives:
+**No directive of a `.htaccess` file takes effect.** That includes passwords (`AuthType`, `Require`) and every rewrite
+rule, those that block an address with `[F]` too: a folder that only a `.htaccess` protects is open until its rule is
+in the settings. The `.htaccess` file itself is never sent to a visitor (403).
 
-- `RewriteEngine On/Off`
-- `RewriteBase`
-- `RewriteRule` with regex patterns, flags `[L]`, `[R]`/`[R=301]`, `[F]`, `[QSA]`, `[NC]`, `[E=VAR:value]`
-- `RewriteCond` with `%{REQUEST_FILENAME}` (`-f`, `-d`), `%{REQUEST_URI}`, `%{HTTP_HOST}`
+What works without any setting is the front controller: an address that is no file goes to `index.php` in the document
+root. That is all the `.htaccess` files of WordPress, Laravel, Drupal and Joomla need for their normal pages. Read
+the file for lines beyond that, such as redirects and blocked folders, and write those into the settings of the host.
 
-That covers the front-controller rules of WordPress, Laravel, Drupal and Joomla.
-Other directives in an `.htaccess` are not read from the file, passwords (`AuthType`, `Require`) included:
-a folder protected only there is open until its rule is in the settings. Their equivalents
-are per-host settings, `Q.webserver.hosts.<host>`, which a tool that serves
-Apache sites writes from the sites' `.htaccess` files and virtual hosts
-([multiuser.md](multiuser.md#access-control-and-url-rules-per-host-what-a-sites-htaccess-does)):
+### The three common cases
+
+Each example goes into `Q.webserver.hosts.<host>`, beside `root`, in the file given with `--config=` or in the site's
+file under `/etc/vc` ([layout.md](layout.md)). Restart or reload the server afterwards.
+
+#### Front controller
+
+```apache
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteCond %{REQUEST_FILENAME} !-d
+RewriteRule . /index.php [L]
+```
+
+Nothing to do for `index.php`. Write the rule out when the host has other `rewrite` rules as well, or another script:
+
+```json
+"rewrite": [ { "dir": "", "base": "/", "rules": [
+  { "pattern": ".", "target": "/index.php", "flags": { "L": true },
+    "conds": [ { "test": "%{REQUEST_FILENAME}", "file": "-f", "negate": true },
+               { "test": "%{REQUEST_FILENAME}", "file": "-d", "negate": true } ] }
+] } ]
+```
+
+#### Redirect
+
+```apache
+RewriteRule ^old/(.*)$ /new/$1 [R=301,L]
+```
+
+```json
+"rewrite": [ { "dir": "", "base": "/", "rules": [
+  { "pattern": "^old/(.*)$", "target": "/new/$1", "flags": { "R": 301, "L": true } }
+] } ]
+```
+
+#### Blocked path
+
+```apache
+RewriteRule ^private/ - [F]
+```
+
+```json
+"access": { "deny": [ { "dir": "private/" } ] }
+```
+
+or, as the same rule:
+
+```json
+"rewrite": [ { "dir": "", "base": "/", "rules": [
+  { "pattern": "^private/", "target": "-", "flags": { "F": true } }
+] } ]
+```
+
+Several rules go into one `rules` list, in the order of the file. All forms are in
+[multiuser.md](multiuser.md#access-control-and-url-rules-per-host-what-a-sites-htaccess-does); a tool that serves Apache
+sites can write them from the sites' files.
+
+### Every directive and its setting
 
 | Apache | Velocity (`Q.webserver.hosts.<host>`) |
 |---|---|
@@ -35,6 +87,7 @@ Apache sites writes from the sites' `.htaccess` files and virtual hosts
 | `AuthType Basic` + `AuthUserFile` | `access.auth`, with the same `.htpasswd` file ([password-protection.md](password-protection.md)) |
 | `DirectoryIndex` | `index` |
 | `ErrorDocument` | `errorDocuments` |
+| `RewriteRule`, `RewriteCond`, `RewriteBase` in a `.htaccess` | `rewrite` |
 | `RewriteRule` in the virtual host | `serverRewrite` |
 | `RewriteMap` (`txt:`, `int:`) | `maps`, looked up as `${name:key\|default}` |
 | `RewriteRule ... [E=NAME:value]`, `%{ENV:NAME}` | `flags.E`, for the rules after it (not handed to PHP) |
@@ -71,9 +124,9 @@ Becomes:
 }
 ```
 
-### mod_rewrite → already supported
+### mod_rewrite → front controller built in, other rules in the settings
 
-Your `.htaccess` RewriteRules work as-is (the directives listed above). The server also has built-in front-controller routing that handles the common case (try static file → fall through to index.php) without any rewrite rules.
+The server tries the file first and then `index.php`, without any rule. Other rules go into `rewrite` ([above](#the-three-common-cases)).
 
 ### mod_ssl → https config
 
@@ -96,7 +149,8 @@ supported. See [multiuser.md](multiuser.md).
 
 ### What you keep
 
-- `.htaccess` rewrite rules work unchanged
+- Clean addresses through `index.php`, without a rule
+- Your `.htpasswd` files ([password-protection.md](password-protection.md))
 - `$_SERVER` superglobals populated identically
 - `php.ini` settings: the server runs on the PHP that starts it, so give PHP the ini file as usual (`php -c /path/php.ini sbin/qbixserver.php ...`, or `PHPRC`)
 - File upload handling works the same way

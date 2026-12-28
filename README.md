@@ -119,7 +119,7 @@ See [BENCHMARKS.md](docs/BENCHMARKS.md) for full methodology and [reset.md](docs
 
 **nginx** for reverse proxy and static files. **php-fpm** to run PHP. **Node.js** for a Socket.IO server. **Redis** for pub/sub between fpm and Node. **supervisor** to keep it all running. **Docker** to make it deployable. Six processes, three languages, two runtimes.
 
-Velocity replaces all six with one process. HTTP, WebSocket (with Socket.IO protocol), SSE, sessions, uploads, static files, .htaccess — same port, same file. No Redis, no Node, no pub/sub glue. Download one binary (about 17 MB for the mini build, 70 MB for the standard one on Linux), run it, done. Pure PHP.
+Velocity replaces all six with one process. HTTP, WebSocket (with Socket.IO protocol), SSE, sessions, uploads, static files, access rules — same port, same file. No Redis, no Node, no pub/sub glue. Download one binary (about 17 MB for the mini build, 70 MB for the standard one on Linux), run it, done. Pure PHP.
 
 You can also package your entire app — code, assets, SQLite database — into that binary and distribute it as a single file. Double-click on Windows, `./myapp --open` on Mac or Linux, the browser opens and the app is there. No PHP to install, no web server to configure, no database to set up. Tens of megabytes rather than hundreds, because we open the browser that's already there instead of shipping Chromium like Electron does. [How it works →](#single-binary-distribution)
 
@@ -146,7 +146,7 @@ You can also package your entire app — code, assets, SQLite database — into 
 | 🌐 | [HTTP](docs/http.md) | Fork-per-request mode, request lifecycle |
 | 📡 | [Protocols & Features](docs/protocols.md) | Support matrix: HTTP/1.1, HTTP/2 (native over TLS), HTTP/3 (through a front), TLS, WebSockets, SSE, compression, and the recommended deployments |
 | 🔌 | [WebSocket & Rooms](docs/websocket.md) | Process per connection, rooms, Socket.IO, SSE, chat example |
-| 🛤️ | [Routing](docs/routing.md) | Clean URLs, .htaccess, DirectoryIndex |
+| 🛤️ | [Routing](docs/routing.md) | Clean URLs, host rules, DirectoryIndex |
 | 📂 | [PHP Framework](docs/framework.md) | The micro-framework: handlers, events, Q classes |
 | ⚙️ | [Configuration](docs/configuration.md) | JSON config, CLI options, presets |
 | 🗂️ | [Configuration Layout](docs/layout.md) | `/etc/qbix` laid out like `/etc/apache2`, the `/etc/vc` overlay, load order, distributions |
@@ -182,7 +182,7 @@ You can also package your entire app — code, assets, SQLite database — into 
 | 📈 | [Benchmarks](docs/BENCHMARKS.md) | Full methodology and numbers |
 | 🔄 | [State Reset](docs/reset.md) | What gets restored between requests |
 | 🔀 | [Migrate from nginx](docs/migrate-nginx.md) | Server blocks, try_files, proxy_pass, gzip |
-| 🔀 | [Migrate from Apache](docs/migrate-apache.md) | .htaccess rewrite rules read as they are, the other directives and VirtualHost mapped to config |
+| 🔀 | [Migrate from Apache](docs/migrate-apache.md) | What a `.htaccess` and a VirtualHost do, written as settings, with examples to copy |
 | 🔀 | [Migrate from Caddy](docs/migrate-caddy.md) | Automatic HTTPS, on-demand TLS → autohost |
 | ✅ | [Test Results](docs/TestResults.md) | End-to-end test results |
 | 🗺️ | [Roadmap](docs/roadmap.md) | What's next |
@@ -338,7 +338,7 @@ why, is in [docs/layout.md](docs/layout.md#programs-bin-and-sbin).
 
 ## Use With Your Existing Codebase
 
-If you already have a PHP app running on nginx + php-fpm, switching is one command. The server reads your `.htaccess`, rewrites URLs to your front controller, and runs your code with 53 functions shimmed so static variables, sessions, and headers work correctly between requests.
+If you already have a PHP app running on nginx + php-fpm, switching is one command. The server sends URLs that are no file to your front controller, and runs your code with 53 functions shimmed so static variables, sessions, and headers work correctly between requests.
 
 **Laravel:**
 
@@ -385,11 +385,11 @@ need. See [Configuration](docs/configuration.md#framework-presets--the-one-flag-
 php /path/to/sbin/qbixserver.php --root=public --port=8080
 ```
 
-If the root directory has an `index.php`, all clean URLs automatically route to it (the same behavior as `try_files $uri $uri/ /index.php` in nginx). If there's a `.htaccess`, its `RewriteRule` and `RewriteCond` directives are applied.
+If the root directory has an `index.php`, all clean URLs automatically route to it (the same behavior as `try_files $uri $uri/ /index.php` in nginx). A `.htaccess` file is not read; other rules, blocked folders included, go into the [settings of the host](docs/migrate-apache.md#the-three-common-cases).
 
 ### What `--preset` does
 
-Each preset sets framework-appropriate defaults: the front controller path, upload limits, memory limits, and session GC settings. You can override any of these in a JSON config file. The preset is a convenience — without it, the server still works if your `.htaccess` handles routing.
+Each preset sets framework-appropriate defaults: the front controller path, upload limits, memory limits, and session GC settings. You can override any of these in a JSON config file. The preset is a convenience — without it, the server still sends clean URLs to `index.php`.
 
 ### What gets shimmed
 
@@ -623,7 +623,7 @@ php sbin/qbixserver.php --root=examples/todo/web --port=8080
 Already running nginx, Apache, or Caddy? These guides show the config mapping:
 
 - [Migrating from nginx](docs/migrate-nginx.md) — server blocks, try_files, proxy_pass, gzip
-- [Migrating from Apache](docs/migrate-apache.md) — .htaccess rewrite rules are read as they are; other directives and VirtualHost map to host settings
+- [Migrating from Apache](docs/migrate-apache.md) — what a `.htaccess` and a VirtualHost do, written as host settings
 - [Migrating from Caddy](docs/migrate-caddy.md) — automatic HTTPS, on-demand TLS → autohost
 
 ## Single-Binary Distribution

@@ -29,14 +29,13 @@ the document root is given with `--root` (or per host, under `domains`, below).
 
 nginx `try_files $uri $uri/ /index.php?$query_string;` is the default behavior. The server checks for a static file first, then routes to your front controller. No configuration needed.
 
-### location blocks → presets, .htaccess rewrites or host rules
+### location blocks → presets or host rules
 
-The server applies the mod_rewrite directives of an application's `.htaccess`
-(`RewriteEngine`, `RewriteBase`, `RewriteCond`, `RewriteRule`) when it routes a
-request to PHP, so the rules Laravel, WordPress and Symfony ship with work. Other
-`location` logic -- denied paths, HTTP Basic areas, redirects, index names, error
-pages -- goes into `Q.webserver.hosts.<host>` (`access`, `rewrite`,
-`serverRewrite`, `index`, `errorDocuments`), described in
+Addresses that are no file go to `index.php`, which is what Laravel, WordPress and Symfony need. Other `location`
+logic -- denied paths, HTTP Basic areas, redirects, index names, error pages -- goes into
+`Q.webserver.hosts.<host>` (`access`, `rewrite`, `serverRewrite`, `index`, `errorDocuments`). A `.htaccess` file that
+comes with the application is not read. Examples are in
+[migrate-apache.md](migrate-apache.md#the-three-common-cases), all forms in
 [multiuser.md](multiuser.md#access-control-and-url-rules-per-host-what-a-sites-htaccess-does).
 
 For framework-specific routing:

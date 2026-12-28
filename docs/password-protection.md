@@ -148,12 +148,11 @@ A bcrypt check is slow on purpose, and it runs for every request to a protected 
 - **Cached pages** are given only after the password check. An answer to a request with a password is not stored in the
   page cache.
 - **Static files, `HEAD`, `POST`, ranges and WebSocket upgrades** are checked in the same way; so are requests over HTTP/2.
-- **The same file under another name.** In releases after v0.0.4.100 a host name without settings of its own follows
+- **The same file under another name.** From v0.0.4.101 a host name without settings of its own follows
   the rules of the site whose document root holds the file.
 - **A password file that is missing or cannot be read** never opens the folder. A request without a password gets 401,
   one with a password gets 500, and the error log says `access: cannot read user file`.
-- **A changed password file** counts from the next request, in releases after v0.0.4.100; before, after up to about
-  20 seconds.
+- **A changed password file** counts from the next request, from v0.0.4.101; before that, after up to about 20 seconds.
 - **Hosts passed to another server** with `Q.webserver.upstreams` are passed on before these rules. The other server
   checks the password.
 
