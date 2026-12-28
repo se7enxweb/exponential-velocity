@@ -12,7 +12,10 @@
  *     was created to find that out;
  *   - an unavailable forced loop is labelled as what auto picks;
  *   - the label agrees with the driver that is then created;
- *   - the banner in sbin/qbixserver.php uses label() and no class_exists guess.
+ *   - the banner's own line in sbin/qbixserver.php, run here, gives that label,
+ *     and makes no class_exists guess;
+ *   - the same line run with a Q_Evented that has no label(), as the Platform's
+ *     in --app mode, names it without failing.
  *
  *   php tests/unit-banner-event-loop.php
  */
@@ -52,7 +55,14 @@ check('the label agrees with the driver created afterwards', $labels[Q_Evented::
 Banner_Probe::reset();
 
 $src = file_get_contents(__DIR__ . '/../sbin/qbixserver.php');
-check('the banner asks Q_Evented::label()', strpos($src, '$evLoop = Q_Evented::label();') !== false, true);
+$line = preg_match('/^\$evLoop = .+;$/m', $src, $m) ? $m[0] : '';
+check('the banner has one line that names the loop', $line !== '', true);
+$evLoop = null;
+eval($line);
+check('...and it gives Q_Evented::label()', $evLoop, Q_Evented::label());
+$out = array();
+exec(escapeshellarg(PHP_BINARY) . ' -r ' . escapeshellarg('class Q_Evented {} ' . $line . ' echo $evLoop;') . ' 2>&1', $out, $rc);
+check('...or, for a Q_Evented without label(), a name of its own', array($rc, implode("\n", $out)), array(0, 'event loop of the Platform'));
 check('...and does not guess from class_exists', strpos($src, "class_exists('Io\\\\Poll'"), false);
 
 echo ($fail ? 'FAIL' : 'PASS') . "  $pass passed, $fail failed\n";
