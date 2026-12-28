@@ -67,6 +67,11 @@ edited down to what a reader actually needs.
 
 ## Unreleased
 
+### Added
+
+- **The start names each site whose `.htaccess` has rules the settings do not have**, one line per site, with their
+  number. The server does not read the file ([docs/migrate-apache.md](docs/migrate-apache.md)).
+
 ## v0.0.4.101 — rules for folders and the server's own addresses hold for every way of asking
 
 **Who should update: everyone, and soon if one of these is true.** Visitors reach the server without a proxy in front.

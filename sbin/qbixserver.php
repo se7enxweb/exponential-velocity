@@ -1897,6 +1897,13 @@ if ((in_array($opts['host'], array('localhost', '::1', '[::1]'), true) || strncm
 		. " Q.dashboard.local to false; true keeps the dashboard open to programs on this machine without this line.\n");
 }
 
+// Rules a site brings in a .htaccess file, which is not read (Q_WebServer_HtaccessNotice).
+if ((int) Q_Config::get('Q', 'webserver', 'instance', 0) === 0 && !$servingFromPhar && !$servingFromZip) {
+	require_once dirname(__DIR__) . '/src/Q/WebServer/HtaccessNotice.php';
+	foreach (Q_WebServer_HtaccessNotice::lines($webDir) as $__line) fwrite(STDERR, "  Notice: $__line\n");
+	unset($__line);
+}
+
 // ── Open browser if requested ──
 $openPath = $opts['open']
 	?? Q_Config::get('Q', 'webserver', 'open', null);
