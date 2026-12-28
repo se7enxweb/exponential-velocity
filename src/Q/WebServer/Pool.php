@@ -1722,9 +1722,7 @@ class Q_WebServer_Pool
 		$_SERVER['GATEWAY_INTERFACE'] = 'CGI/1.1';
 		$_SERVER['SERVER_PROTOCOL'] = 'HTTP/1.1';
 
-		foreach ($req['headers'] as $k => $v) {
-			$_SERVER['HTTP_' . strtoupper(str_replace('-', '_', $k))] = $v;
-		}
+		Q_WebServer::headerVariables($req['headers'], $_SERVER);
 		if (isset($req['headers']['content-type']))
 			$_SERVER['CONTENT_TYPE'] = $req['headers']['content-type'];
 		if (isset($req['headers']['content-length']))

@@ -189,6 +189,10 @@ jobs:
       - name: CGI carveout suite
         run: bash tests/run-cgi.sh
 
+      # Also part of the main suite, which skips it where there is no php-cgi.
+      - name: CGI carveout against a running server
+        run: php tests/unit-cgi-carveout.php
+
   platform:
     needs: phar
     name: --app mode (against real Platform)

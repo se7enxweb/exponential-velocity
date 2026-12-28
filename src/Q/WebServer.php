@@ -102,6 +102,30 @@ class Q_WebServer
 	}
 
 	/**
+	 * Add a request's headers to $vars under the names CGI gives them:
+	 * HTTP_ and the name in upper case, "-" as "_" (RFC 3875, 4.1.18).
+	 *
+	 * Two headers have no such variable. "Proxy" would be HTTP_PROXY, which
+	 * programs read as the proxy to send their own requests through. A name
+	 * with "_" is left out when the request also has the one with "-": both
+	 * become the same variable, and the one with "-" is the header meant.
+	 *
+	 * @method headerVariables
+	 * @static
+	 * @param {array} $headers name (lower case) => value
+	 * @param {array} &$vars
+	 */
+	static function headerVariables($headers, &$vars)
+	{
+		foreach ($headers as $k => $v) {
+			$name = 'HTTP_' . strtoupper(str_replace('-', '_', $k));
+			if ($name === 'HTTP_PROXY') continue;
+			if (strpos($k, '_') !== false and isset($headers[str_replace('_', '-', $k)])) continue;
+			$vars[$name] = $v;
+		}
+	}
+
+	/**
 	 * Write every byte to a non-blocking stream without blocking the loop.
 	 *
 	 * writeAll() above switches the stream to blocking, which is right for a
@@ -2140,9 +2164,11 @@ class Q_WebServer
 		$deadline = microtime(true) + $drainTimeout;
 		while (true) {
 			self::closeDrainedClients();
-			if (empty(self::$clients) or microtime(true) >= $deadline) break;
+			// A php-cgi request's connection is no longer among the clients.
+			if ((empty(self::$clients) and !self::$cgiPids) or microtime(true) >= $deadline) break;
 			Q_Evented::tick(0.1); // process pending I/O briefly
 		}
+		foreach (array_keys(self::$cgiPids) as $pid) @posix_kill(-$pid, SIGKILL);
 
 		// 3. Force-close remaining connections
 		foreach (self::$timeoutWatchers as $id) Q_Evented::cancel($id);
@@ -2431,6 +2457,7 @@ class Q_WebServer
 				while (($pid = Q_WebServer_Fork::waitpid(-1, $st, 1)) > 0) {
 					$info = Q_WebServer::$workerPids[$pid] ?? null;
 					unset(Q_WebServer::$workerPids[$pid]);
+					if (isset(Q_WebServer::$cgiPids[$pid])) { unset(Q_WebServer::$cgiPids[$pid]); continue; }
 					if (!$info) { Q_WebServer::noteReaped($pid, $st); continue; }
 
 					$startTime = is_array($info) ? $info['time'] : $info;
@@ -3379,7 +3406,10 @@ class Q_WebServer
 		// ── Keep-alive decision ──────────────────────────
 		static $keepAliveTimeout = null;
 		if ($keepAliveTimeout === null) $keepAliveTimeout = (float) Q_Config::get('Q', 'webserver', 'keepAlive', 'timeout', 15);
-		$shouldKeepAlive = !empty($parsed['_keepAlive']) && self::$lastStatus < 500;
+		// A connection a child process answers on (a large file) is closed here
+		// already; kept, it would count as open for the whole keep-alive time.
+		$shouldKeepAlive = !empty($parsed['_keepAlive']) && self::$lastStatus < 500
+			&& is_resource($client);
 
 		if ($shouldKeepAlive) {
 			// Keep leftover data for pipelined requests
@@ -4789,9 +4819,7 @@ class Q_WebServer
 		$_SERVER['REMOTE_ADDR'] = $parsed['_remoteAddr'] ?? '127.0.0.1';
 		$_SERVER['REQUEST_TIME'] = time();
 		$_SERVER['REQUEST_TIME_FLOAT'] = microtime(true);
-		foreach ($parsed['headers'] as $k => $v) {
-			$_SERVER['HTTP_' . strtoupper(str_replace('-', '_', $k))] = $v;
-		}
+		self::headerVariables($parsed['headers'], $_SERVER);
 		// Populate getallheaders() with original-case names and raw values
 		if (class_exists('Q_WebServer_GetAllHeaders', false)) {
 			Q_WebServer_GetAllHeaders::set(
@@ -5041,7 +5069,7 @@ class Q_WebServer
 			$relPath = '/' . ltrim(str_replace(DS, '/', substr($scriptPath, strlen(self::$rootDir))), '/');
 			foreach ($cgiPatterns as $pattern) {
 				if (self::cgiPatternMatches($pattern, $relPath)) {
-					return self::handlePhpCgi($client, $parsed, $scriptPath, $cgiBinary);
+					return self::startPhpCgi($client, $parsed, $scriptPath, $cgiBinary);
 				}
 			}
 		}
@@ -5228,7 +5256,11 @@ $_SERVER['REQUEST_TIME'] = time();
 $_SERVER['REQUEST_TIME_FLOAT'] = microtime(true);
 $_SERVER['REQUEST_SCHEME'] = ($req['https'] ?? false) ? 'https' : 'http';
 $_SERVER['HTTPS'] = ($req['https'] ?? false) ? 'on' : '';
-foreach ($req['headers'] ?? [] as $k=>$v) $_SERVER['HTTP_'.strtoupper(str_replace('-','_',$k))] = $v;
+foreach ($req['headers'] ?? [] as $k=>$v) { // as Q_WebServer::headerVariables()
+    $n = 'HTTP_'.strtoupper(str_replace('-','_',$k));
+    if ($n === 'HTTP_PROXY' || (strpos($k,'_') !== false && isset($req['headers'][str_replace('_','-',$k)]))) continue;
+    $_SERVER[$n] = $v;
+}
 if (isset($req['headers']['content-type'])) $_SERVER['CONTENT_TYPE'] = $req['headers']['content-type'];
 if (isset($req['headers']['content-length'])) $_SERVER['CONTENT_LENGTH'] = $req['headers']['content-length'];
 // Populate getallheaders() for PHP scripts
@@ -5374,6 +5406,209 @@ WORKER;
 		return false;
 	}
 
+	/** In a process forked for one php-cgi request: true. */
+	private static $cgiChild = false;
+
+	/** In such a process: whether the visitor's connection is TLS. */
+	private static $cgiTls = false;
+
+	/** Processes forked for php-cgi requests that have not ended, by pid. */
+	static $cgiPids = array();
+
+	/** php-cgi requests whose script may run now, by client key. */
+	private static $cgiRunning = array();
+
+	/** php-cgi requests waiting for one of those to finish: key => socket. */
+	private static $cgiWaiting = array();
+
+	/**
+	 * Run a php-cgi request beside the event loop: handlePhpCgi() in a process
+	 * forked for it, which waits for the script while the server goes on. What
+	 * it answers comes back over a socket pair, and Q_WebServer_Upstream passes
+	 * it to the visitor, whose connection stays the server's (and so does its
+	 * TLS state).
+	 *
+	 * That process leads a process group, so the script and whatever it starts
+	 * can be ended together. At most Q.webserver.cgi.processes scripts run at
+	 * once; the others wait their turn.
+	 *
+	 * Without fork (Windows) the script is waited for right here.
+	 *
+	 * @method startPhpCgi
+	 * @static
+	 * @private
+	 * @return {boolean} true when the connection has been handed on
+	 */
+	private static function startPhpCgi($client, $parsed, $scriptPath, $cgiBinary)
+	{
+		$pair = $pid = false;
+		if (function_exists('pcntl_fork') and function_exists('posix_setpgid') and function_exists('posix_kill')) {
+			$pair = @stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, 0);
+			// Log lines still in memory are written once, here, not again by the child.
+			if (class_exists('Q_WebServer_Log', false)) Q_WebServer_Log::flush();
+			if ($pair) $pid = pcntl_fork();
+		}
+		if ($pid === false or $pid === -1) {
+			if ($pair) { fclose($pair[0]); fclose($pair[1]); }
+			return self::handlePhpCgi($client, $parsed, $scriptPath, $cgiBinary);
+		}
+
+		if ($pid === 0) {
+			// ── CHILD ── Ends with SIGKILL: no shutdown function and no
+			// destructor of what it inherited may run here.
+			posix_setpgid(0, 0);
+			if (function_exists('pcntl_async_signals')) pcntl_async_signals(false);
+			// Handlers, not SIG_IGN, which php-cgi would inherit.
+			foreach (array(SIGTERM, SIGINT, SIGHUP) as $sig) pcntl_signal($sig, function () {});
+			pcntl_signal(SIGCHLD, SIG_DFL);
+			try {
+				self::$cgiChild = true;
+				self::$cgiTls = self::connectionIsTls($parsed);
+				self::$requestKeepAlive = false;
+				$parsed['headers']['_keepAlive'] = false;
+				foreach (self::allPools() as $p) $p->detachInChild();
+				self::closeInheritedDescriptors();
+				Q_WebServer_Pool::closeInheritedSockets($pair[1]);
+				if (is_resource($pair[0])) fclose($pair[0]);
+				// Its turn: a byte from the server. Without one the server is gone.
+				do { $go = (string) fread($pair[1], 1); } while ($go === '' and !feof($pair[1]));
+				if ($go !== '') self::handlePhpCgi($pair[1], $parsed, $scriptPath, $cgiBinary);
+			} catch (\Throwable $e) {
+				if (class_exists('Q_WebServer_ErrorReport')) Q_WebServer_ErrorReport::log($e, 'php-cgi');
+			} finally {
+				// Whatever happened, this process never goes back to the event loop.
+				// Shut down, not only closed: a program the script left running may hold a copy.
+				if (is_resource($pair[1])) @stream_socket_shutdown($pair[1], STREAM_SHUT_RDWR);
+				posix_kill(getmypid(), SIGKILL);
+			}
+			exit(0);
+		}
+
+		// ── SERVER ──
+		@posix_setpgid($pid, $pid); // whichever of the two comes first
+		self::$cgiPids[$pid] = true;
+		fclose($pair[1]);
+		$key = (int) $client;
+		$started = microtime(true);
+		self::$cgiWaiting[$key] = $pair[0];
+		$over = function () use ($key) {
+			unset(self::$cgiRunning[$key], self::$cgiWaiting[$key]);
+			self::nextPhpCgi();
+		};
+		Q_WebServer_Upstream::pass($client, $pair[0], $over, function ($status, $bytes) use ($over, $parsed, $started) {
+			$over();
+			self::recordCompleted($parsed, $status, $bytes, round((microtime(true) - $started) * 1000, 1), false);
+		});
+		self::nextPhpCgi();
+		return true;
+	}
+
+	/** Let waiting php-cgi requests begin while fewer than Q.webserver.cgi.processes run. */
+	private static function nextPhpCgi()
+	{
+		$most = max(1, (int) Q_Config::get('Q', 'webserver', 'cgi', 'processes', 16));
+		while (self::$cgiWaiting and count(self::$cgiRunning) < $most) {
+			$key = array_key_first(self::$cgiWaiting);
+			$socket = self::$cgiWaiting[$key];
+			unset(self::$cgiWaiting[$key]);
+			self::$cgiRunning[$key] = true;
+			@fwrite($socket, "\n");
+		}
+	}
+
+	/** Whether what is written to $client goes out over TLS, also from a process that answers through the server. */
+	static function streamIsTls($client)
+	{
+		if (self::$cgiChild) return self::$cgiTls;
+		return is_resource($client) and !empty(@stream_get_meta_data($client)['crypto']);
+	}
+
+	/**
+	 * Hand a CGI process its input and take its output, both at once: a script
+	 * may write before it has read everything, or never read.
+	 * @method cgiExchange
+	 * @static
+	 * @private
+	 * @param {resource} $process
+	 * @param {array} $pipes proc_open()'s; closed here
+	 * @param {string} $body
+	 * @param {float} $deadline
+	 * @return {array} stdout, stderr, the exit code (null: still running at the deadline)
+	 */
+	private static function cgiExchange($process, $pipes, $body, $deadline)
+	{
+		foreach ($pipes as $pipe) stream_set_blocking($pipe, false);
+		$in = $pipes[0] ?? null;
+		if ($in and $body === '') { fclose($in); $in = null; }
+		$open = array(1 => $pipes[1], 2 => $pipes[2]);
+		$out = array(1 => '', 2 => '');
+		$written = 0;
+		// Until its output ends; what is on stderr by then belongs to it too.
+		while (isset($open[1]) and ($left = $deadline - microtime(true)) > 0) {
+			$left = min($left, 60);
+			$read = array_values($open);
+			$write = $in ? array($in) : null;
+			$except = null;
+			$n = @stream_select($read, $write, $except, (int) $left, (int) (($left - (int) $left) * 1000000));
+			// false: a signal arrived meanwhile. Look again.
+			if ($n === false) usleep(1000);
+			if (!$n) continue;
+			if ($write) {
+				$n = @fwrite($in, substr($body, $written, 65536));
+				$written += (int) $n;
+				// All of it, or the script has closed its input.
+				if ($n === false or $written >= strlen($body)) { fclose($in); $in = null; }
+			}
+			foreach ($open as $i => $pipe) {
+				if (!in_array($pipe, $read, true)) continue;
+				$chunk = (string) @fread($pipe, 65536);
+				$out[$i] .= $chunk;
+				if ($chunk === '' and feof($pipe)) { fclose($pipe); unset($open[$i]); }
+			}
+		}
+		if ($in) fclose($in);
+		if (isset($open[2])) $out[2] .= (string) @stream_get_contents($open[2]);
+		foreach ($open as $pipe) fclose($pipe);
+		$exitCode = null;
+		if (!isset($open[1])) {
+			while (true) {
+				$status = proc_get_status($process);
+				if (!$status['running']) { $exitCode = $status['exitcode']; proc_close($process); break; }
+				if (microtime(true) >= $deadline) break;
+				usleep(500);
+			}
+		}
+		return array($out[1], $out[2], $exitCode);
+	}
+
+	/**
+	 * End a CGI process that ran past its limit, and what it started: SIGTERM,
+	 * and a second later SIGKILL. In the process forked for the request that is
+	 * its whole group, this process included, so there it does not return.
+	 * Where the server itself waits, SIGKILL (taskkill on Windows) at once.
+	 * @method cgiEnd
+	 * @static
+	 * @private
+	 * @param {resource} $process
+	 */
+	private static function cgiEnd($process)
+	{
+		$pid = proc_get_status($process)['pid'];
+		if (!self::$cgiChild) {
+			Q_WebServer_Process::terminate($pid, true) or proc_terminate($process, 9);
+			proc_close($process);
+			return;
+		}
+		$group = getmypid();
+		posix_kill(-$group, SIGTERM);
+		$until = microtime(true) + 1;
+		while (($left = $until - microtime(true)) > 0) usleep((int) ($left * 1000000));
+		// The script alone first, to collect it: nobody else might.
+		if (proc_get_status($process)['running']) posix_kill($pid, SIGKILL);
+		proc_close($process);
+		posix_kill(-$group, SIGKILL);
+	}
+
 	/**
 	 * Execute a PHP script via php-cgi binary for full header() compatibility.
 	 * Used for legacy/third-party code (WordPress, Laravel, etc.) that calls
@@ -5435,17 +5670,19 @@ WORKER;
 			'REQUEST_TIME_FLOAT' => (string) microtime(true),
 		);
 
-		// Forward ALL request headers as HTTP_* env vars
-		foreach ($parsed['headers'] as $k => $v) {
-			$envKey = 'HTTP_' . strtoupper(str_replace('-', '_', $k));
-			$env[$envKey] = $v;
-		}
-		// Content-Type and Content-Length are special (no HTTP_ prefix per CGI spec)
+		// The request's headers as HTTP_*. Content-Type and Content-Length have
+		// variables of their own instead (RFC 3875, 4.1.2 and 4.1.3), the length
+		// being the one of the body as it is handed over. Authorization is kept:
+		// applications read it (a Bearer token, say). _keepAlive is this
+		// server's own note, not a header.
+		$body = (string) ($parsed['body'] ?? '');
+		self::headerVariables(array_diff_key($parsed['headers'],
+			array('content-type' => 1, 'content-length' => 1, '_keepAlive' => 1)), $env);
 		if (isset($parsed['headers']['content-type'])) {
 			$env['CONTENT_TYPE'] = $parsed['headers']['content-type'];
 		}
-		if (isset($parsed['headers']['content-length'])) {
-			$env['CONTENT_LENGTH'] = $parsed['headers']['content-length'];
+		if ($body !== '' or isset($parsed['headers']['content-length'])) {
+			$env['CONTENT_LENGTH'] = (string) strlen($body);
 		}
 		// Basic auth
 		$auth = $parsed['headers']['authorization'] ?? '';
@@ -5470,6 +5707,13 @@ WORKER;
 			1 => array('pipe', 'w'), // stdout (CGI response)
 			2 => array('pipe', 'w'), // stderr (errors)
 		);
+		// A pipe cannot be written without waiting on Windows: a file there.
+		if (DIRECTORY_SEPARATOR === '\\' and $body !== '' and ($file = tmpfile())) {
+			fwrite($file, $body);
+			rewind($file);
+			$descriptors[0] = $file;
+			$body = '';
+		}
 
 		$cwd = dirname($scriptPath); // run in the script's directory
 		$process = proc_open($cgiBinary, $descriptors, $pipes, $cwd, $env);
@@ -5478,45 +5722,9 @@ WORKER;
 			return false;
 		}
 
-		// Non-blocking reads for timeout support
-		stream_set_blocking($pipes[1], false);
-		stream_set_blocking($pipes[2], false);
-
-		// Send request body to stdin. A short write here hands the CGI script a
-		// truncated body while CONTENT_LENGTH still claims the full size, so
-		// the script blocks waiting for bytes that were never sent.
-		if (!empty($parsed['body'])) {
-			self::writeAll($pipes[0], $parsed['body']);
-		}
-		fclose($pipes[0]);
-
-		// Read CGI response with timeout
-		static $timeout = null;
-		if ($timeout === null) $timeout = Q_Config::get('Q', 'webserver', 'cgi', 'timeout', 30);
-		$deadline = microtime(true) + $timeout;
-		$stdout = '';
-		$stderr = '';
-		while (true) {
-			$read = array($pipes[1], $pipes[2]);
-			$write = $except = null;
-			$remaining = max(0.1, $deadline - microtime(true));
-			if ($remaining <= 0) break; // timeout
-			$ready = @stream_select($read, $write, $except, (int) $remaining, (int) (($remaining - (int) $remaining) * 1000000));
-			if ($ready === false) break;
-			if ($ready === 0) continue;
-			foreach ($read as $pipe) {
-				$chunk = @fread($pipe, 65536);
-				if ($chunk === false || $chunk === '') {
-					if ($pipe === $pipes[1] && feof($pipes[1])) break 2;
-					continue;
-				}
-				if ($pipe === $pipes[1]) $stdout .= $chunk;
-				else $stderr .= $chunk;
-			}
-		}
-		fclose($pipes[1]);
-		fclose($pipes[2]);
-		$exitCode = proc_close($process);
+		$timeout = (float) Q_Config::get('Q', 'webserver', 'cgi', 'timeout', 30);
+		list($stdout, $stderr, $exitCode) = self::cgiExchange($process, $pipes, $body,
+			$timeout > 0 ? microtime(true) + $timeout : INF);
 
 		// Log stderr if non-empty
 		if ($stderr !== '') {
@@ -5524,9 +5732,13 @@ WORKER;
 				'', $parsed['headers']['host'] ?? null);
 		}
 
-		// Handle timeout
-		if (microtime(true) >= $deadline && $stdout === '') {
+		// Still running at the limit: answer the visitor first, then end it.
+		if ($exitCode === null) {
 			self::sendResponse($client, 504, self::renderErrorPage(504), 'text/html; charset=utf-8');
+			if (self::$cgiChild) @stream_socket_shutdown($client, STREAM_SHUT_RDWR);
+			Q_WebServer_Log::error("CGI ($scriptPath): stopped after {$timeout}s (Q.webserver.cgi.timeout)",
+				'', $parsed['headers']['host'] ?? null);
+			self::cgiEnd($process);
 			return false;
 		}
 
@@ -5590,8 +5802,7 @@ WORKER;
 
 		// Build and send response
 		// We bypass processResponse for Set-Cookie to handle multiples
-		$cgiMeta = is_resource($client) ? @stream_get_meta_data($client) : array();
-		Q_WebServer_ResponseHeaders::apply($headers, $parsed['headers']['host'] ?? '', !empty($cgiMeta['crypto']), true);
+		Q_WebServer_ResponseHeaders::apply($headers, $parsed['headers']['host'] ?? '', self::streamIsTls($client), true);
 		$headers['Content-Length'] = strlen($body);
 		$headers['Connection'] = 'close';
 
@@ -6486,9 +6697,7 @@ WORKER;
 
 		// ── Request headers → HTTP_* ────────────────────
 		// All request headers become HTTP_HEADERNAME (uppercase, hyphens→underscores)
-		foreach ($parsed['headers'] as $k => $v) {
-			$_SERVER['HTTP_' . strtoupper(str_replace('-', '_', $k))] = $v;
-		}
+		self::headerVariables($parsed['headers'], $_SERVER);
 		// Content-Type and Content-Length are special (no HTTP_ prefix per CGI spec)
 		if (isset($parsed['headers']['content-type']))
 			$_SERVER['CONTENT_TYPE'] = $parsed['headers']['content-type'];
@@ -7437,7 +7646,7 @@ WORKER;
 		if (class_exists('Q_WebServer_ResponseHeaders')) {
 			Q_WebServer_ResponseHeaders::apply($extra,
 				class_exists('Q_WebServer_Domains', false) ? Q_WebServer_Domains::$currentHost : null,
-				is_resource($client) and !empty(@stream_get_meta_data($client)['crypto']),
+				self::streamIsTls($client),
 				$fromScript);
 		}
 

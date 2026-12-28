@@ -80,6 +80,20 @@ composer require "se7enxweb/exponential-velocity:~0.0.5.0"
 
 - **`--app` starts again with a current Qbix Platform**, whose event loop class has no name to show in the start banner. The
   server's signed identity works there too. The automatic check of this mode now fails when something in it does.
+- **A script run through php-cgi (`Q.webserver.cgi.patterns`) no longer holds up other requests, and its time limit is
+  kept.** The server waited for the script itself, and past `Q.webserver.cgi.timeout` it went on waiting. Each such
+  request now has a process of its own, at most `Q.webserver.cgi.processes` (16) of them running a script at once. At
+  the limit the visitor is answered 504, and the script and the programs it started get SIGTERM and, a second later,
+  SIGKILL. A script that ran longer than 30 seconds until now needs a higher `Q.webserver.cgi.timeout`, or `0` for no
+  limit. Without `pcntl` and `posix` (Windows) the server still waits for the script, up to the limit.
+- **A connection that carried a static file over 1 MB is counted as closed as soon as it is handed on.** A process of
+  its own sends such a file and ends the connection, but the server counted it as open for the keep-alive time (15
+  seconds), so many large downloads in that time reached `Q.webserver.maxConnections` and other requests were answered
+  503.
+- **Such a script may write before it has read its input, or never read it.** Input and output are passed on together.
+- **Request headers become CGI variables as RFC 3875 names them, on every path that runs PHP.** `Proxy` is not passed on
+  as `HTTP_PROXY`, and a header with an underscore in its name no longer replaces the one with a dash. A php-cgi script
+  gets `CONTENT_TYPE` and `CONTENT_LENGTH` without `HTTP_` copies, the length being that of the body it is given.
 
 ## v0.0.4.101 — rules for folders and the server's own addresses hold for every way of asking
 

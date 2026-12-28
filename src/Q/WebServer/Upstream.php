@@ -214,6 +214,28 @@ class Q_WebServer_Upstream
 		return false;
 	}
 
+	/**
+	 * Pass what comes out of $from to the client, byte for byte, as an
+	 * upstream's answer: for a process of this server's own that writes a whole
+	 * HTTP/1.1 response. The connection is closed after it.
+	 * @method pass
+	 * @static
+	 * @param {resource} $client
+	 * @param {resource} $from closed here
+	 * @param {callable} $begun called when the first bytes have come
+	 * @param {callable} $done called at the end with the status sent and the size of the body
+	 */
+	static function pass($client, $from, $begun, $done)
+	{
+		$key = (int) $client;
+		stream_set_blocking($from, false);
+		stream_set_blocking($client, false);
+		self::$relays[$key] = array('client' => $client, 'up' => $from, 'toUp' => '', 'toClient' => '',
+			'upDone' => false, 'started' => microtime(true), 'got' => false, 'w' => array(),
+			'begun' => $begun, 'done' => $done, 'head' => '', 'size' => 0);
+		self::$relays[$key]['w']['upR'] = Q_Evented::onReadable($from, function () use ($key) { self::fromUpstream($key); });
+	}
+
 	/** Write what is pending, each direction. */
 	static function pump($key)
 	{
@@ -269,6 +291,11 @@ class Q_WebServer_Upstream
 				return;
 			}
 		} elseif ($chunk !== '') {
+			if (isset($r['done'])) {
+				if (!$r['got']) $r['begun']();
+				$r['size'] += strlen($chunk);
+				if (strpos($r['head'], "\r\n\r\n") === false) $r['head'] .= $chunk;
+			}
 			$r['got'] = true;
 			$r['toClient'] .= $chunk;
 		}
@@ -286,6 +313,10 @@ class Q_WebServer_Upstream
 			@fclose($r['client']);
 		}
 		unset(self::$relays[$key]);
+		if (isset($r['done'])) {
+			$end = strpos($r['head'], "\r\n\r\n");
+			$r['done']($end === false ? 502 : (int) substr($r['head'], 9, 3), $end === false ? 0 : $r['size'] - $end - 4);
+		}
 	}
 
 	/** A short answer of the front's own, on a client no relay has written to yet. */
