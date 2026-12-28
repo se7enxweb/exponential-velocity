@@ -23,7 +23,8 @@ files for their mod_rewrite directives:
 - `RewriteCond` with `%{REQUEST_FILENAME}` (`-f`, `-d`), `%{REQUEST_URI}`, `%{HTTP_HOST}`
 
 That covers the front-controller rules of WordPress, Laravel, Drupal and Joomla.
-Other directives in an `.htaccess` are not read from the file. Their equivalents
+Other directives in an `.htaccess` are not read from the file, passwords (`AuthType`, `Require`) included:
+a folder protected only there is open until its rule is in the settings. Their equivalents
 are per-host settings, `Q.webserver.hosts.<host>`, which a tool that serves
 Apache sites writes from the sites' `.htaccess` files and virtual hosts
 ([multiuser.md](multiuser.md#access-control-and-url-rules-per-host-what-a-sites-htaccess-does)):
@@ -31,7 +32,7 @@ Apache sites writes from the sites' `.htaccess` files and virtual hosts
 | Apache | Velocity (`Q.webserver.hosts.<host>`) |
 |---|---|
 | `Require all denied`, `<Files>`, `<FilesMatch>` | `access.deny` |
-| `AuthType Basic` + `AuthUserFile` | `access.auth` (bcrypt, `$apr1$`, `{SHA}`, `crypt()`) |
+| `AuthType Basic` + `AuthUserFile` | `access.auth`, with the same `.htpasswd` file ([password-protection.md](password-protection.md)) |
 | `DirectoryIndex` | `index` |
 | `ErrorDocument` | `errorDocuments` |
 | `RewriteRule` in the virtual host | `serverRewrite` |

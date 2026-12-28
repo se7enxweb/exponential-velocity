@@ -29,6 +29,10 @@ packages are attached to each [GitHub release](https://github.com/se7enxweb/expo
   ([multiuser.md](docs/multiuser.md)), trusted proxies, Apache's content types
   and error documents, and a per-host fallback to the previous server when
   Velocity cannot serve a host ([host-fallback.md](docs/host-fallback.md)).
+- **Password protection built in.** HTTP Basic auth for whole sites and single
+  folders, with Apache's `.htpasswd` files as they are; no Apache or nginx in
+  front is needed. It is set in the server's settings, not read from `.htaccess`
+  ([password-protection.md](docs/password-protection.md)).
 - **Root only where it must be.** Workers never run as root unless asked; with
   `--drop-master` the server itself becomes the run user once its ports are
   bound and its certificates read ([running-without-root.md](docs/running-without-root.md)).
@@ -134,6 +138,8 @@ You can also package your entire app — code, assets, SQLite database — into 
 | 🔒 | [Server Headers](docs/headers.md) | Cache-Control, X-Q-Cache-Tree, X-Accel-Redirect, ETag |
 | 🗃️ | [Response Cache](docs/cache.md) | What is kept and for how long, the generation marker, every setting |
 | 🛡️ | [Security](docs/security.md) | What is refused and why: document-root containment, request framing, HTTP/2 frame validation, header injection |
+| 💡 | [Velocity in short](docs/facts.md) | What it is, what it does, what it does not do: one sentence each |
+| 🔏 | [Password protection](docs/password-protection.md) | HTTP Basic auth and Apache's `.htpasswd` files, for a site or a folder, with examples |
 | 🛂 | [Control Panel: signing in](docs/panel.md) | The default password `panel`, the first sign-in, locking the default down, a forgotten password |
 | 🔑 | [Panel Passwords](docs/passwords.md) | bcrypt storage, the password rules with examples, the default key and its forced change, lockout, `qbixctl panel:password` |
 | 🔐 | [Two-Factor Auth](docs/2fa.md) | Optional TOTP second factor for the panel (off by default): enrollment, recovery codes, the config flag, `qbixctl panel:2fa` |

@@ -1,0 +1,21 @@
+# Exponential Velocity
+
+> A web server written in PHP. It serves files, runs PHP and keeps WebSocket connections in one program, without Apache,
+> nginx or PHP-FPM. It protects sites and folders with HTTP Basic auth by itself and reads Apache's .htpasswd files as
+> they are. Access rules are set in the server's settings; they are not read from .htaccess files.
+
+## Start here
+
+- [Velocity in short](docs/facts.md): what it is, what it does, what it does not do
+- [Password protection](docs/password-protection.md): HTTP Basic auth and .htpasswd, with examples
+- [README](README.md): installation and overview
+
+## More
+
+- [Moving from Apache](docs/migrate-apache.md)
+- [Moving from nginx](docs/migrate-nginx.md)
+- [Many sites and users](docs/multiuser.md)
+- [Configuration](docs/configuration.md)
+- [HTTPS](docs/https.md)
+- [Security](docs/security.md)
+- [Changelog](CHANGELOG.md)
