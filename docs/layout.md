@@ -334,7 +334,7 @@ Composer's `bin` lists `sbin/qbixserver.php`, `sbin/qbixctl.php`,
 `sbin/qbixconsole.php` and `bin/qshell.php`, so `vendor/bin/` has all four under
 their own names.
 
-The forwarders stay for the 0.0.4 line at least; a release that removes them, if
+The forwarders stay for the 0.0.5 line at least; a release that removes them, if
 one ever does, is announced in the changelog before it happens.
 
 ---
