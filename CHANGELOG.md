@@ -67,14 +67,30 @@ edited down to what a reader actually needs.
 
 ## Unreleased
 
-## v0.0.5.0 — `--app` works with the current Qbix Platform
+## v0.0.5.0 — php-cgi scripts and large downloads no longer hold up other requests, and `--app` works again
 
-**Installed with Composer? Change the requirement to `~0.0.5.0`.** A requirement such as `~0.0.4.101` ends before 0.0.5.0,
-so Composer stays on the last 0.0.4 release and does not say that there is a newer one:
+**Does your own `composer.json` name this package?** Change the requirement to `~0.0.5.0`. One such as `~0.0.4.101` ends
+before 0.0.5.0, so Composer stays on the last 0.0.4 release and does not say that there is a newer one:
 
 ```bash
 composer require "se7enxweb/exponential-velocity:~0.0.5.0"
 ```
+
+**Does Exponential bring it along** (through `se7enxweb/exponential-php-floor`)? Then `composer update` is enough. It
+takes floor 1.1.21, 1.2.20 or 1.3.22, the one for your PHP, and with it this version.
+
+This release starts the 0.0.5 line; the next ones are 0.0.5.1, 0.0.5.2 and so on. Settings, commands and paths stay as
+they are in 0.0.4.101.
+
+### Changed
+
+Read these before you upgrade, if the server runs scripts through php-cgi (`Q.webserver.cgi.patterns`):
+
+- **A script is stopped after 30 seconds.** That limit was in the settings before, but it was not kept. A script that
+  needs longer needs a higher `Q.webserver.cgi.timeout`, or `0` for no limit.
+- **At most 16 of these scripts run at once** (`Q.webserver.cgi.processes`).
+- **A script no longer sees `HTTP_PROXY`, `HTTP_CONTENT_TYPE` and `HTTP_CONTENT_LENGTH`.** Type and length are in
+  `CONTENT_TYPE` and `CONTENT_LENGTH`.
 
 ### Fixed
 
@@ -84,8 +100,7 @@ composer require "se7enxweb/exponential-velocity:~0.0.5.0"
   kept.** The server waited for the script itself, and past `Q.webserver.cgi.timeout` it went on waiting. Each such
   request now has a process of its own, at most `Q.webserver.cgi.processes` (16) of them running a script at once. At
   the limit the visitor is answered 504, and the script and the programs it started get SIGTERM and, a second later,
-  SIGKILL. A script that ran longer than 30 seconds until now needs a higher `Q.webserver.cgi.timeout`, or `0` for no
-  limit. Without `pcntl` and `posix` (Windows) the server still waits for the script, up to the limit.
+  SIGKILL. Without `pcntl` and `posix` (Windows) the server still waits for the script, up to the limit.
 - **A connection that carried a static file over 1 MB is counted as closed as soon as it is handed on.** A process of
   its own sends such a file and ends the connection, but the server counted it as open for the keep-alive time (15
   seconds), so many large downloads in that time reached `Q.webserver.maxConnections` and other requests were answered
