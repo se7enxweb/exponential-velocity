@@ -412,7 +412,7 @@ class Q_WebServer_Mesh
 			return "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n";
 		}
 		$parsed = Q_WebServer::parseRequest($httpRequest);
-		if (!empty($parsed['_malformed']) || !empty($parsed['_badMethod'])) {
+		if (!empty($parsed['_malformed']) || !empty($parsed['_badMethod']) || !empty($parsed['_badTarget'])) {
 			return "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n";
 		}
 		$parsed['headers']['x-peer-id'] = $from;
@@ -425,7 +425,7 @@ class Q_WebServer_Mesh
 		$parsed['clientIp'] = 'mesh:' . $from;
 		$parsed['_remoteAddr'] = 'mesh:' . $from;
 		try {
-			$response = Q_WebServer::route($parsed);
+			$response = Q_WebServer_HostRules::apply($parsed) ?? Q_WebServer::route($parsed);
 		} catch (\Throwable $e) {
 			$response = array('status' => 500, 'body' => 'Internal Server Error');
 		}

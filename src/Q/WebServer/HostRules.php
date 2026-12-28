@@ -46,7 +46,13 @@
  */
 class Q_WebServer_HostRules
 {
-	/** @var array userFile => [mtime, users] */
+	/** @var array|null the credentials and hash that matched in this request */
+	private static $signedIn = null;
+
+	/** @var array the headers of the request apply() saw last */
+	private static $headers = array();
+
+	/** @var array userFile => [mtime, size and inode, users] */
 	static $userFiles = array();
 
 	/**
@@ -61,6 +67,7 @@ class Q_WebServer_HostRules
 	 */
 	static function resolveAliases()
 	{
+		self::$guarded = null;
 		$hosts = Q_Config::get('Q', 'webserver', 'hosts', array());
 		if (!is_array($hosts)) return 0;
 		$n = 0;
@@ -121,19 +128,21 @@ class Q_WebServer_HostRules
 	{
 		self::$asIs = false;
 		self::$forcedType = null;
-		$host = strtolower(preg_replace('/:\d+$/', '', (string) ($parsed['headers']['host'] ?? '')));
-		if ($host === '') return null;
+		self::$signedIn = null;
+		self::$headers = (array) ($parsed['headers'] ?? array());
+		$host = self::hostName($parsed['headers']['host'] ?? '');
 		$name = self::entryName($host);
 		$hc = $name === null ? null : Q_Config::get('Q', 'webserver', 'hosts', $name, null);
 		self::$current = is_array($hc) ? $hc : null;
 		// What the client asked for, before any rule rewrites 'path': the response cache keys by it.
 		if (!isset($parsed['_askedPath'])) $parsed['_askedPath'] = (string) ($parsed['path'] ?? '/');
+		// A host without an entry has no rules of its own, but what it is served from may be another host's site.
+		if (self::$current === null) return self::sharedRoot($host, (string) ($parsed['path'] ?? '/'), $parsed);
 		if (!is_array($hc) or (empty($hc['access']) and empty($hc['rewrite']) and empty($hc['index'])
 			and empty($hc['indexDirs']) and empty($hc['serverRewrite']))) return null;
 		$root = isset($hc['root']) ? rtrim((string) $hc['root'], '/') : '';
-		// What the client asked for (the URI), as Apache's per-directory rules see it; the server may have
-		// resolved a directory to its index in 'path' already.
-		$asked = isset($parsed['uri']) ? (string) parse_url('http://x' . $parsed['uri'], PHP_URL_PATH) : (string) ($parsed['path'] ?? '/');
+		// The path the server will serve (Q_WebServer::requestTarget()), never one worked out again from the address.
+		$asked = (string) ($parsed['path'] ?? '/');
 		if ($asked === '') $asked = '/';
 		// The virtual host's own rules (Apache: mod_rewrite in server context, from Plesk's vhost.conf or
 		// vhost_ssl.conf) come first, before access control and before any .htaccess, as in Apache.
@@ -176,6 +185,9 @@ class Q_WebServer_HostRules
 					$idx = basename((string) $idx);
 					if ($idx !== '' and is_file(rtrim($dir, '/') . '/' . $idx)) {
 						$parsed['path'] = '/' . ($rel === '' ? '' : rtrim($rel, '/') . '/') . $idx;
+						// The index file is judged by its own name too, as in Apache.
+						$a = self::judge($parsed['path'], $parsed);
+						if ($a !== null) return $a;
 						$found = true;
 						break;
 					}
@@ -196,10 +208,95 @@ class Q_WebServer_HostRules
 		return null;
 	}
 
-	/** The path below the document root, decoded, dot segments resolved, no leading slash; null if it climbs out. */
+	/** A host as a request names it, as the settings name it: lower case, no port, no dot at the end. */
+	static function hostName($host)
+	{
+		return rtrim(preg_replace('/:\d*$/', '', strtolower(trim((string) $host))), '.');
+	}
+
+	/** Whether names that differ only in case are one file here (Windows, macOS). */
+	static $foldNames = null;
+
+	/** A path as it is compared: as it is, or in lower case where the file system does not tell the two apart. */
+	private static function fold($s)
+	{
+		if (self::$foldNames === null) self::$foldNames = in_array(PHP_OS_FAMILY, array('Windows', 'Darwin'), true);
+		if (!self::$foldNames) return $s;
+		if (class_exists('Normalizer', false) and ($n = Normalizer::normalize($s)) !== false) $s = $n;
+		return function_exists('mb_strtolower') ? mb_strtolower($s, 'UTF-8') : strtolower($s);
+	}
+
+	/**
+	 * The access rules for a file the server is about to answer with under another name than the one asked for: a
+	 * directory's index, or the script before a path ("/tool.php/extra"). Null to go on, or an answer.
+	 * @param {string} $path its path below the document root
+	 * @param {array|null} [$parsed] the request; by default the one apply() saw last
+	 */
+	static function judge($path, ?array $parsed = null)
+	{
+		if ($parsed === null) $parsed = array('headers' => self::$headers);
+		if (self::$current === null) return self::sharedRoot(self::hostName($parsed['headers']['host'] ?? ''), $path, $parsed);
+		$rel = self::relPath($path);
+		return $rel === null ? self::answer(400, 'Bad Request') : self::access(self::$current, $rel, $parsed);
+	}
+
+	/** @var array|null list of array(real document root, entry) of the hosts with access rules; see sharedRoot() */
+	private static $guarded = null;
+
+	/**
+	 * The access rules a host without an entry of its own meets (another name, an address, no Host at all): those of
+	 * every host whose document root holds the file. A password or a deny belongs to the files as well as to the
+	 * name, as it does in Apache, where it stands in the directory's .htaccess. An entry of its own, with rules or
+	 * without, decides for its host alone.
+	 */
+	private static function sharedRoot($host, $path, array $parsed)
+	{
+		if (!class_exists('Q_Config', false)) return null;
+		$default = class_exists('Q_WebServer', false) ? (string) Q_WebServer::$rootDir : '';
+		if (self::$guarded === null) {
+			self::$guarded = array();
+			foreach ((array) Q_Config::get('Q', 'webserver', 'hosts', array()) as $hc) {
+				if (!is_array($hc) or empty($hc['access'])) continue;
+				$root = @realpath(!empty($hc['root']) ? (string) $hc['root'] : $default);
+				if ($root === false) continue;
+				self::$guarded[md5($root . serialize($hc['access']))] = array(self::slashes($root), $hc);
+			}
+		}
+		if (!self::$guarded) return null;
+		// The server's own pages, and the answer a certificate authority asks for, are no files of a site.
+		if (strncmp($path, '/Q/', 3) === 0 or strncmp($path, '/.well-known/acme-challenge/', 28) === 0) return null;
+		// The root the server will take for this host (applyDomainRoot(), then Q.webserver.domains).
+		$root = class_exists('Q_WebServer_Domains') && strncmp($path, '/.well-known/', 13) !== 0
+			? Q_WebServer_Domains::resolveRoot($host) : null;
+		if ($root === null and $host !== '') $root = Q_Config::get('Q', 'webserver', 'domains', $host, 'root', null);
+		$root = @realpath($root === null ? $default : (string) $root);
+		if ($root === false) return null;
+		// By its name below the root, and by the file it leads to when that is somewhere else.
+		$named = self::slashes($root) . $path;
+		$files = array($named);
+		$real = @realpath($named);
+		if ($real !== false and self::slashes($real) !== rtrim($named, '/')) $files[] = self::slashes($real);
+		foreach (self::$guarded as list($guard, $hc)) {
+			foreach ($files as $file) {
+				if (!self::under($file, $guard)) continue;
+				$rel = self::relPath(substr($file, strlen($guard)));
+				$a = $rel === null ? self::answer(400, 'Bad Request') : self::access($hc, $rel, $parsed);
+				if ($a !== null) return $a;
+			}
+		}
+		return null;
+	}
+
+	/** A directory with forward slashes and none at the end. */
+	private static function slashes($dir)
+	{
+		return rtrim(DIRECTORY_SEPARATOR === '\\' ? str_replace('\\', '/', $dir) : $dir, '/');
+	}
+
+	/** The path below the document root, dot segments resolved, no leading slash; null if it climbs out. It is decoded already. */
 	static function relPath($path)
 	{
-		$path = rawurldecode((string) $path);
+		$path = (string) $path;
 		if (strpos($path, "\0") !== false) return null;
 		$out = array();
 		$trail = substr($path, -1) === '/';
@@ -219,8 +316,9 @@ class Q_WebServer_HostRules
 	/** Whether $rel is $dir or below it ($dir '' = everything). */
 	static function under($rel, $dir)
 	{
-		$dir = trim((string) $dir, '/');
+		$dir = self::fold(trim((string) $dir, '/'));
 		if ($dir === '') return true;
+		$rel = self::fold(ltrim((string) $rel, '/'));
 		return $rel === $dir or strpos($rel, $dir . '/') === 0;
 	}
 
@@ -230,8 +328,8 @@ class Q_WebServer_HostRules
 		$name = basename(rtrim($rel, '/'));
 		foreach ((array) ($ac['deny'] ?? array()) as $d) {
 			if (!self::under($rel, $d['dir'] ?? '')) continue;
-			if (isset($d['files']) and $d['files'] !== $name) continue;
-			if (isset($d['filesMatch']) and !@preg_match('#' . str_replace('#', '\#', $d['filesMatch']) . '#', $name)) continue;
+			if (isset($d['files']) and self::fold((string) $d['files']) !== self::fold($name)) continue;
+			if (isset($d['filesMatch']) and !@preg_match('#' . str_replace('#', '\#', $d['filesMatch']) . (self::$foldNames ? '#iu' : '#'), $name)) continue;
 			return self::answer(403, 'Forbidden');
 		}
 		$best = null;
@@ -254,7 +352,11 @@ class Q_WebServer_HostRules
 			if (class_exists('Q_WebServer_Log', false)) Q_WebServer_Log::error('access: cannot read user file ' . ($best['userFile'] ?? ''));
 			return self::answer(500, 'Internal Server Error');
 		}
-		if (!isset($users[$user]) or !self::verify($pass, $users[$user])) return $ask;
+		if (!isset($users[$user])) return $ask;
+		// Checked once in a request, however many of its paths are judged: a bcrypt check is slow on purpose.
+		if (self::$signedIn === array($h, $users[$user])) return null;
+		if (!self::verify($pass, $users[$user])) return $ask;
+		self::$signedIn = array($h, $users[$user]);
 		return null;
 	}
 
@@ -267,8 +369,12 @@ class Q_WebServer_HostRules
 		// (setfacl u:nag:r /etc/nagios/passwd, root:apache 0640) was taken for
 		// unreadable and every request with a password answered 500.
 		if ($file === '') return null;
+		// Asked of the disk each time: under the compat file wrapper a remembered answer kept a removed user's
+		// password working for some seconds. Size and inode too, for two changes within one second.
+		if (class_exists('Q_WebServer_CompatFileWrapper', false)) Q_WebServer_CompatFileWrapper::forgetPath($file);
 		clearstatcache(true, $file);
-		$mt = @filemtime($file);
+		$st = @stat($file);
+		$mt = $st ? $st['mtime'] . ' ' . $st['size'] . ' ' . $st['ino'] : false;
 		if (isset(self::$userFiles[$file]) and self::$userFiles[$file][0] === $mt) return self::$userFiles[$file][1];
 		$text = @file_get_contents($file);
 		if ($text === false) return null;

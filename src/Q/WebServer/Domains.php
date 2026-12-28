@@ -97,7 +97,7 @@ class Q_WebServer_Domains
 			$end = strpos($host, ']');
 			return $end === false ? '' : substr($host, 0, $end + 1);
 		}
-		$host = preg_replace('/:\d+$/', '', $host);
+		$host = preg_replace('/:\d*$/', '', $host);
 		return rtrim($host, '.');
 	}
 

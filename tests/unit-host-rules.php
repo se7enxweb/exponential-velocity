@@ -72,7 +72,7 @@ Q_Config::set('Q', 'webserver', 'hosts', 'h.test', array(
 ));
 function req($path, $auth = null, $ua = '')
 {
-	$p = array('method' => 'GET', 'uri' => $path, 'path' => explode('?', $path)[0], 'query' => (string) parse_url('http://x' . $path, PHP_URL_QUERY),
+	$p = array('method' => 'GET', 'uri' => $path, 'path' => rawurldecode(explode('?', $path)[0]), 'query' => (string) parse_url('http://x' . $path, PHP_URL_QUERY),
 		'headers' => array('host' => 'h.test', 'user-agent' => $ua));
 	if ($auth !== null) $p['headers']['authorization'] = 'Basic ' . base64_encode($auth);
 	$r = Q_WebServer_HostRules::apply($p);

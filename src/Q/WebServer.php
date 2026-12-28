@@ -733,7 +733,7 @@ class Q_WebServer
 			self::$pools[$name] = new Q_WebServer_Pool(max(1, (int) ($p['workers'] ?? 2)),
 				array('name' => $name, 'plan' => $plan, 'ini' => $ini));
 			foreach ((array) ($p['hosts'] ?? array()) as $h) {
-				self::$poolHosts[strtolower(preg_replace('/:\d+$/', '', (string) $h))] = $name;
+				self::$poolHosts[Q_WebServer_HostRules::hostName($h)] = $name;
 			}
 			self::console("  Pool $name: " . self::$pools[$name]->targetSize . " workers as {$plan['user']}:{$plan['group']}"
 				. (empty($p['hosts']) ? '' : ' for ' . implode(', ', (array) $p['hosts'])) . "\n");
@@ -755,7 +755,7 @@ class Q_WebServer
 	static function poolFor($host)
 	{
 		if (self::$poolHosts) {
-			$h = strtolower(preg_replace('/:\d+$/', '', (string) $host));
+			$h = Q_WebServer_HostRules::hostName($host);
 			if (isset(self::$poolHosts[$h])) return self::$pools[self::$poolHosts[$h]];
 		}
 		return self::$pool;
@@ -786,7 +786,7 @@ class Q_WebServer
 	static function ownerAllowed($host, $fsPath)
 	{
 		if (!self::$poolHosts) return true;
-		$h = strtolower(preg_replace('/:\d+$/', '', (string) $host));
+		$h = Q_WebServer_HostRules::hostName($host);
 		if (!isset(self::$poolHosts[$h])) return true;
 		$pool = self::$pools[self::$poolHosts[$h]];
 		if (Q_Config::get('Q', 'webserver', 'pools', $pool->identity['name'], 'ownerMatch', true) === false) return true;
@@ -1342,6 +1342,15 @@ class Q_WebServer
 			$conn = self::$http2[$key];
 			$stream = $request['stream'];
 
+			// The target taken apart as on HTTP/1.1, once, for all that follows.
+			$target = self::requestTarget($request['method'], $request['path'] ?? '');
+			if (isset($target['status'])) return self::http2Error($target['status'], "Bad Request\n");
+			if ($target['path'] === '*') return array('status' => 200, 'headers' => array('allow' => self::ALLOW), 'body' => '');
+			if ($target['host'] !== null) $request['headers']['host'] = $target['host'];
+			$request['uri'] = $target['uri'];
+			$request['path'] = $target['path'];
+			$request['query'] = $target['query'];
+
 			// A suspended or disabled domain, or a redirect: see handleRequest().
 			// HTTP/2 is only ever spoken after a TLS handshake here.
 			$request['_https'] = true;
@@ -1363,26 +1372,17 @@ class Q_WebServer
 			self::applyDomainRoot($request);
 
 			// The host's access control and URL rules, as on HTTP/1.1.
-			$hr = $request;
-			$hrPath = (string) ($request['path'] ?? '/');
-			$hr['query'] = ($qp = strpos($hrPath, '?')) !== false ? (string) substr($hrPath, $qp + 1) : '';
-			$hr['path'] = $qp !== false ? substr($hrPath, 0, $qp) : $hrPath;
-			$ruled = Q_WebServer_HostRules::apply($hr);
+			$ruled = Q_WebServer_HostRules::apply($request);
 			if ($ruled !== null) {
 				return array('status' => $ruled['status'], 'headers' => array_change_key_case($ruled['headers'], CASE_LOWER),
 					'body' => $ruled['body']);
 			}
-			$request['path'] = $hr['path'] . ($hr['query'] !== '' ? '?' . $hr['query'] : '');
 
 			$path = $request['path'];
-			$query = '';
-			if (($q = strpos($path, '?')) !== false) {
-				$query = substr($path, $q + 1);
-				$path = substr($path, 0, $q);
-			}
+			$query = $request['query'];
 
 			$root = rtrim(self::$rootDir, '/\\');
-			$decoded = rawurldecode($path);
+			$decoded = $path;
 
 			// A path that climbs out of the document root is refused before it is
 			// touched, not after realpath() has been asked about it.
@@ -1490,6 +1490,12 @@ class Q_WebServer
 			// Anything else is the application's. Resolve it the way the HTTP/1.1
 			// path does, then hand it to a worker.
 			$scriptPath = self::resolveScript($decoded, $fsPath);
+			// A directory is answered with its index file: judged by that name too.
+			if ($scriptPath !== null and is_dir($fsPath) and dirname($scriptPath) === rtrim($fsPath, '/\\')
+				and ($ruled = Q_WebServer_HostRules::judge(rtrim($decoded, '/') . '/' . basename($scriptPath), $request)) !== null) {
+				return array('status' => $ruled['status'], 'headers' => array_change_key_case($ruled['headers'], CASE_LOWER),
+					'body' => $ruled['body']);
+			}
 			$hostPool = self::poolFor($request['headers']['host'] ?? '');
 			if ($scriptPath === null or !$hostPool) {
 				return self::http2Error(404, "Not Found\n");
@@ -1510,8 +1516,9 @@ class Q_WebServer
 
 			$parsed = array(
 				'method' => $request['method'],
-				'uri' => $request['path'],
+				'uri' => $request['uri'],
 				'path' => $path,
+				'_askedPath' => $request['_askedPath'] ?? $path,
 				'query' => $query,
 				'headers' => $request['headers'],
 				'rawHeaders' => array(),
@@ -3203,6 +3210,15 @@ class Q_WebServer
 			return;
 		}
 
+		// A target this server does not take (requestTarget())
+		if (!empty($parsed['_badTarget'])) {
+			$text = $parsed['_badTarget'] === 405 ? 'Method Not Allowed' : 'Bad Request';
+			self::sendResponse($client, $parsed['_badTarget'], $text, 'text/plain; charset=utf-8',
+				array('Connection' => 'close'));
+			self::closeClient($key);
+			return;
+		}
+
 		// Issue #1: reject wrong-case methods (e.g. "get" instead of "GET")
 		if (!empty($parsed['_badMethod'])) {
 			self::sendResponse($client, 501, 'Not Implemented');
@@ -3977,6 +3993,16 @@ class Q_WebServer
 
 	// ── Built-in server: socket-based routing ────────────
 
+	/** Send an answer of the host's rules (Q_WebServer_HostRules). @return {boolean} false: the connection goes on */
+	private static function sendRuled($client, array $ruled, $method)
+	{
+		$headers = $ruled['headers'];
+		$type = $headers['Content-Type'] ?? 'text/plain; charset=utf-8';
+		unset($headers['Content-Type']);
+		self::sendResponse($client, $ruled['status'], $ruled['body'], $type, $headers, $method === 'HEAD');
+		return false;
+	}
+
 	/**
 	 * Route a request (built-in server).
 	 * Returns true if the connection should stay open (WebSocket).
@@ -3987,6 +4013,12 @@ class Q_WebServer
 		$method = $parsed['method'];
 		$path = $parsed['path'];
 		self::$compressFor = null;
+
+		// "OPTIONS *" asks about the server, not about a path on it.
+		if ($path === '*') {
+			self::sendResponse($client, 200, '', 'text/plain; charset=utf-8', array('Allow' => self::ALLOW));
+			return false;
+		}
 
 		// A host another server serves (Q.webserver.upstreams) is passed on
 		// before anything here looks at it: no cache, no file, no script of
@@ -4016,13 +4048,7 @@ class Q_WebServer
 		// The host's access control and URL rules (Q_WebServer_HostRules),
 		// before the cache: a cached page is never a way past a password.
 		$ruled = Q_WebServer_HostRules::apply($parsed);
-		if ($ruled !== null) {
-			$rh = $ruled['headers'];
-			$rt = $rh['Content-Type'] ?? 'text/plain; charset=utf-8';
-			unset($rh['Content-Type']);
-			self::sendResponse($client, $ruled['status'], $ruled['body'], $rt, $rh, $method === 'HEAD');
-			return false;
-		}
+		if ($ruled !== null) return self::sendRuled($client, $ruled, $method);
 		$path = $parsed['path'];
 
 		// A suspended or disabled domain, or one of its redirects, is answered
@@ -4111,7 +4137,7 @@ class Q_WebServer
 
 		// Virtual hosts — override rootDir based on Host header
 		$host = $parsed['headers']['host'] ?? '';
-		$host = strtolower(preg_replace('/:\d+$/', '', $host)); // strip port
+		$host = Q_WebServer_HostRules::hostName($host);
 		// The host's own entry or the wildcard entry above it (Q_WebServer_HostRules::entryName)
 		$hostEntry = method_exists('Q_WebServer_HostRules', 'entryName') ? Q_WebServer_HostRules::entryName($host) : $host;
 		$hostConfig = $hostEntry === null ? null : Q_Config::get('Q', 'webserver', 'hosts', $hostEntry, null);
@@ -4470,9 +4496,9 @@ class Q_WebServer
 				self::sendResponse($client, 403, self::renderErrorPage(403, $path), 'text/html; charset=utf-8');
 				return false;
 			}
-			$fsPath = rtrim(self::$rootDir, '/\\') . str_replace('/', DIRECTORY_SEPARATOR, rawurldecode($path));
+			$fsPath = rtrim(self::$rootDir, '/\\') . str_replace('/', DIRECTORY_SEPARATOR, $path);
 			return Q_WebServer_GraphQLWs::accept($client, $parsed, $path,
-				self::resolveScript(rawurldecode($path), $fsPath), self::$rootDir);
+				self::resolveScript($path, $fsPath), self::$rootDir);
 		}
 		if ($upgrade === 'websocket' && $path !== '/Q/ws') {
 			$upgraded = Q_WebSocket::upgrade(
@@ -4516,6 +4542,10 @@ class Q_WebServer
 				$indexPath = $fsPath . DS . $idx;
 				if (is_file($indexPath)) {
 					$fsPath = $indexPath;
+					// Judged by its own name too, as Apache judges the index file it answers with.
+					if (($ruled = Q_WebServer_HostRules::judge($path . $idx, $parsed)) !== null) {
+						return self::sendRuled($client, $ruled, $method);
+					}
 					break;
 				}
 			}
@@ -4556,6 +4586,11 @@ class Q_WebServer
 			$_pi = self::splitPathInfo($path);
 			if ($_pi !== null and self::scriptRunnable($_pi['scriptPath'])) {
 				$parsed['_pathInfo'] = $_pi['pathInfo'];
+				// The script is judged by its own name, not by the path after it.
+				if ($_pi['pathInfo'] !== '' and ($ruled = Q_WebServer_HostRules::judge(
+					substr($path, 0, -strlen($_pi['pathInfo'])), $parsed)) !== null) {
+					return self::sendRuled($client, $ruled, $method);
+				}
 				return self::handlePhp($client, $parsed, $_pi['scriptPath']);
 			}
 		}
@@ -4995,7 +5030,7 @@ class Q_WebServer
 		}
 		// Never for a host in a pool of its own user: php-cgi would run as the server's user.
 		if (!empty($cgiPatterns) && $cgiBinary
-			&& !isset(self::$poolHosts[strtolower(preg_replace('/:\d+$/', '', (string) ($parsed['headers']['host'] ?? '')))])) {
+			&& !isset(self::$poolHosts[Q_WebServer_HostRules::hostName($parsed['headers']['host'] ?? '')])) {
 			$relPath = '/' . ltrim(str_replace(DS, '/', substr($scriptPath, strlen(self::$rootDir))), '/');
 			foreach ($cgiPatterns as $pattern) {
 				if (self::cgiPatternMatches($pattern, $relPath)) {
@@ -5353,7 +5388,7 @@ WORKER;
 
 		// Compute SCRIPT_NAME and PATH_INFO (frameworks need correct PATH_INFO)
 		// Issue #14: realpath-normalise both sides to prevent segment loss.
-		$requestPath = parse_url($parsed['uri'], PHP_URL_PATH) ?: '/';
+		$requestPath = $parsed['path'] ?? '/';
 		$docRoot = rtrim(realpath(self::$rootDir) ?: self::$rootDir, DS);
 		$scriptReal = realpath($scriptPath) ?: $scriptPath;
 		if (strncmp($scriptReal, $docRoot, strlen($docRoot)) === 0) {
@@ -6065,6 +6100,9 @@ WORKER;
 			$href = htmlspecialchars($urlPath . $name, ENT_QUOTES);
 			$safe = htmlspecialchars($name, ENT_QUOTES);
 
+			// What this visitor would be refused is not named, as in Apache's listings.
+			if (Q_WebServer_HostRules::judge($urlPath . $name . (is_dir($full) ? '/' : '')) !== null) continue;
+
 			if (is_dir($full)) {
 				$dirs[] = array('name' => $safe, 'href' => $href . '/');
 				continue;
@@ -6192,6 +6230,84 @@ WORKER;
 		return self::mimeType($ext);
 	}
 
+	const ALLOW = 'GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS';
+
+	/**
+	 * What a request target (the address on the request line, or HTTP/2's
+	 * :path) asks for. The one place it is taken apart: the host's rules, the
+	 * cache, the file lookup, a listing, a script and an upgrade all use the
+	 * path this returns, so none of them can see another path than the rest.
+	 *
+	 * The path is decoded once, as Apache decodes it ("+" is a plus), with
+	 * repeated slashes joined and dot segments resolved. 'uri' is the target
+	 * as it came, without the scheme and host an absolute form
+	 * (http://host/path) carries; 'host' is that host, else null.
+	 *
+	 * @method requestTarget
+	 * @static
+	 * @param {string} $method
+	 * @param {string} $target
+	 * @return {array} path, query, uri and host, or only status for a target
+	 *  that is refused: 405 for CONNECT, 400 for anything that is no path
+	 */
+	static function requestTarget($method, $target)
+	{
+		$target = (string) $target;
+		if ($method === 'CONNECT') return array('status' => 405);
+		if ($target === '*' and $method === 'OPTIONS') {
+			return array('path' => '*', 'query' => '', 'uri' => '*', 'host' => null);
+		}
+		if ($target === '' or preg_match('/[\x00-\x20\x7f#]/', $target)) return array('status' => 400);
+		$host = null;
+		if ($target[0] !== '/') {
+			if (!preg_match('#^https?://([^/?\#@\\\\]+)(.*)$#i', $target, $m)) return array('status' => 400);
+			$host = $m[1];
+			$target = $m[2];
+			if ($target === '' or $target[0] === '?') $target = '/' . $target;
+			if ($target[0] !== '/') return array('status' => 400);
+		}
+		$q = strpos($target, '?');
+		$path = self::canonicalPath(rawurldecode($q === false ? $target : substr($target, 0, $q)));
+		if ($path === null) return array('status' => 400);
+		return array('path' => $path, 'query' => $q === false ? '' : (string) substr($target, $q + 1),
+			'uri' => $target, 'host' => $host);
+	}
+
+	/**
+	 * A decoded path with one spelling: a leading slash, single slashes, no
+	 * dot segments. Null when it climbs above the root, holds a null byte or,
+	 * on Windows, names a file in a way the file system reads as another name
+	 * ("name.", "name ", "name::$DATA").
+	 * @method canonicalPath
+	 * @static
+	 * @param {string} $path
+	 * @param {boolean} [$windows] by default whether this is Windows
+	 * @return {string|null}
+	 */
+	static function canonicalPath($path, $windows = null)
+	{
+		$path = (string) $path;
+		if ($windows === null) $windows = DIRECTORY_SEPARATOR === '\\';
+		if (strpos($path, "\0") !== false) return null;
+		if ($windows) {
+			$path = str_replace('\\', '/', $path);
+			if (preg_match('#:|[. ](?:/|$)#', preg_replace('#(?<=/)\.{1,2}(?=/|$)#', '', $path))) return null;
+		}
+		if (strpos($path, '//') === false and strpos($path, '/.') === false and $path !== '' and $path[0] === '/') return $path;
+		$out = array();
+		$last = '';
+		foreach (explode('/', $path) as $last) {
+			if ($last === '' or $last === '.') continue;
+			if ($last === '..') {
+				if (!$out) return null;
+				array_pop($out);
+				continue;
+			}
+			$out[] = $last;
+		}
+		return '/' . implode('/', $out) . ($out && in_array($last, array('', '.', '..'), true) ? '/' : '');
+	}
+
 	/**
 	 * The Content-Type of a static file by its extension.
 	 *
@@ -6312,7 +6428,7 @@ WORKER;
 		// Normalise both sides via realpath() before computing the relative path.
 		$docRoot     = rtrim(realpath(self::$rootDir) ?: self::$rootDir, DS);
 		$scriptReal  = realpath($scriptPath) ?: $scriptPath;
-		$requestPath = parse_url($parsed['uri'], PHP_URL_PATH) ?: '/';
+		$requestPath = $parsed['path'] ?? '/';
 		if (strncmp($scriptReal, $docRoot, strlen($docRoot)) === 0) {
 			$scriptRel = '/' . ltrim(str_replace(DS, '/', substr($scriptReal, strlen($docRoot))), '/');
 		} else {
@@ -6708,19 +6824,17 @@ WORKER;
 		$uri = $m[2];
 		$httpVersion = $m[3];
 
-		// Fast path parsing — avoid parse_url for simple paths
-		$qPos = strpos($uri, '?');
-		if ($qPos !== false) {
-			$path = urldecode(substr($uri, 0, $qPos));
-			$query = substr($uri, $qPos + 1);
-		} else {
-			$path = urldecode($uri);
-			$query = '';
+		$target = self::requestTarget($method, $uri);
+		if (isset($target['status'])) {
+			return array(
+				'method' => $method, 'uri' => $uri, 'path' => '/',
+				'query' => '', 'headers' => array(), 'body' => '',
+				'httpVersion' => $httpVersion, '_badTarget' => $target['status']
+			);
 		}
-		// Collapse double slashes
-		if (strpos($path, '//') !== false) {
-			$path = preg_replace('#/+#', '/', $path);
-		}
+		$uri = $target['uri'];
+		$path = $target['path'];
+		$query = $target['query'];
 
 		// Issue #2: RFC-compliant header parsing
 		$headers = array();
@@ -6788,6 +6902,16 @@ WORKER;
 				$lastKey = $k;
 			}
 			$pos = $nlPos + 2;
+		}
+
+		// A target in absolute form names the host itself; the Host header does
+		// not count then (RFC 9112, section 3.2.2).
+		if ($target['host'] !== null) {
+			$headers['host'] = $target['host'];
+			$rawHeaders = array_values(array_filter($rawHeaders, function ($line) {
+				return strncasecmp($line, 'host:', 5) !== 0;
+			}));
+			array_unshift($rawHeaders, 'Host: ' . $target['host']);
 		}
 
 		// HTTP/1.0 defaults to Connection: close
@@ -9316,15 +9440,28 @@ WORKER;
 		$rename = !empty($post['rename']) && $post['rename'] !== '0';
 
 		foreach ($files as $url) {
-			// Parse URL into path + query
-			$parts = parse_url($url);
-			$path = $parts['path'] ?? '';
-			$query = $parts['query'] ?? '';
+			// Each image as a request of its own for it: the same path, the
+			// same rules, the same refusals. What such a request would not be
+			// sent is left out, and so is anything that is no image.
+			$target = is_string($url) ? self::requestTarget('GET', $url) : array('status' => 400);
+			if (isset($target['status']) or $target['host'] !== null) continue;
+			$asked = array('method' => 'GET', 'uri' => $target['uri'], 'path' => $target['path'],
+				'query' => $target['query']) + $parsed;
+			unset($asked['_askedPath']);
+			if (Q_WebServer_HostRules::apply($asked) !== null) continue;
+			if (!self::configuredHost()) self::applyDomainRoot($asked);
+			$path = $asked['path'];
+			$query = $asked['query'];
 			$qp = array();
 			if ($query) parse_str($query, $qp);
 
 			$ext = strtolower(pathinfo($path, PATHINFO_EXTENSION));
+			if (!in_array($ext, array('png','jpg','jpeg','gif','webp','bmp','avif'), true)
+				or !in_array($ext, self::$allowedExtensions)
+				or strncmp($path, '/Q/', 3) === 0 or self::isBlocked($path) or !self::servedAsFile($path)) continue;
 			$fsPath = self::resolveStatic($path);
+			if ($fsPath and (!self::insideRoot($fsPath)
+				or !self::ownerAllowed($parsed['headers']['host'] ?? '', $fsPath))) continue;
 
 			// Try image handler (resize/convert)
 			$fakeParsed = array(
@@ -9334,6 +9471,7 @@ WORKER;
 			);
 			$imgResponse = Q_WebServer_Image::handle($fsPath, $path, $fakeParsed);
 
+			if ($imgResponse && ($imgResponse['status'] ?? 200) !== 200) continue;
 			if ($imgResponse && !empty($imgResponse['body'])) {
 				$filename = pathinfo($path, PATHINFO_FILENAME) . '.' . $ext;
 				if ($rename && !empty($qp['w'])) {

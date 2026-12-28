@@ -81,6 +81,12 @@ class Q_WebServer_Image
 			$sourceExt = strtolower(pathinfo($sourcePath, PATHINFO_EXTENSION));
 		}
 
+		// The file the picture is made from is judged by its own name: a link
+		// out of the root, or a name the host's rules refuse, gives none.
+		if (!Q_WebServer::insideRoot($sourcePath)) return null;
+		if ($wantConvert and ($ruled = Q_WebServer_HostRules::judge(
+			rtrim(dirname($urlPath), '/\\') . '/' . basename($sourcePath), $parsed)) !== null) return $ruled;
+
 		// Requested dimensions
 		$w = isset($query['w']) ? max(1, min(4096, (int) $query['w'])) : 0;
 		$h = isset($query['h']) ? max(1, min(4096, (int) $query['h'])) : 0;
@@ -117,11 +123,13 @@ class Q_WebServer_Image
 		// Normalize jpeg
 		if ($outFormat === 'jpeg') $outFormat = 'jpg';
 
-		// Cache path: files/Q/cached/images/{basename}/{w}x{h}.{format}
+		// Cache path: files/Q/cached/images/{site}/{url directory}/{name}.{source format}/{w}x{h}.{format}
+		// {site} stands for the document root: two sites may each have an /img/photo.png.
 		// Include save-data in cache key to avoid serving low-quality to normal users
 		$basename = pathinfo($urlPath, PATHINFO_FILENAME);
 		$dirPart = dirname($urlPath);
-		$cacheKey = ltrim($dirPart . '/' . $basename, '/');
+		$cacheKey = substr(md5((string) Q_WebServer::$rootDir), 0, 12) . '/'
+			. ltrim($dirPart . '/' . $basename, '/') . '.' . $sourceExt;
 		$sizeKey = ($w || $h)
 			? ($w ? $w : '') . 'x' . ($h ? $h : '')
 			: 'original';

@@ -79,7 +79,7 @@ class Q_WebServer_Node
 		$method = strtoupper((string) ($parsed['method'] ?? ''));
 		if ($method !== 'GET' and $method !== 'HEAD') return null;
 		if (strtolower(trim((string) ($parsed['headers']['x-exp-ssr'] ?? ''))) === 'off') return null;
-		$host = strtolower(preg_replace('/:\d+$/', '', (string) ($parsed['headers']['host'] ?? '')));
+		$host = Q_WebServer_HostRules::hostName($parsed['headers']['host'] ?? '');
 		if ($host === '') return null;
 		$name = method_exists('Q_WebServer_HostRules', 'entryName') ? Q_WebServer_HostRules::entryName($host) : $host;
 		$cfg = $name === null ? null : Q_Config::get('Q', 'webserver', 'hosts', $name, 'node', null);

@@ -57,7 +57,7 @@ class Q_WebServer_Upstream
 		}
 		$map = Q_Config::get('Q', 'webserver', 'upstreams', array());
 		if (!is_array($map) or !$map) return null;
-		$host = strtolower(preg_replace('/:\d+$/', '', (string) $host));
+		$host = Q_WebServer_HostRules::hostName($host);
 		$t = $map[$host] ?? null;
 		if (!is_string($t) or $t === '') return null;
 		return self::address($t);
@@ -90,7 +90,7 @@ class Q_WebServer_Upstream
 	 */
 	static function writeTarget($parsed)
 	{
-		$host = strtolower(preg_replace('/:\d+$/', '', (string) ($parsed['headers']['host'] ?? '')));
+		$host = Q_WebServer_HostRules::hostName($parsed['headers']['host'] ?? '');
 		$name = ($host !== '' and method_exists('Q_WebServer_HostRules', 'entryName')) ? Q_WebServer_HostRules::entryName($host) : ($host !== '' ? $host : null);
 		$wf = $name !== null ? Q_Config::get('Q', 'webserver', 'hosts', $name, 'writeForward', null) : null;
 		if (!is_array($wf) or empty($wf['primaryFile'])) return null;

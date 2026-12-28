@@ -742,8 +742,8 @@ class Q_WebServer_Http2_Connection
 		}
 
 		// :authority is HTTP/2's spelling of Host, and everything downstream
-		// reads Host.
-		if ($request['authority'] !== '' and !isset($request['headers']['host'])) {
+		// reads Host. It counts before a Host field sent with it (RFC 9113, 8.3.1).
+		if ($request['authority'] !== '') {
 			$request['headers']['host'] = $request['authority'];
 		}
 

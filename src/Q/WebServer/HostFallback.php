@@ -69,7 +69,7 @@ class Q_WebServer_HostFallback
 
 	static function hostName($host)
 	{
-		return strtolower(preg_replace('/:\d+$/', '', trim((string) $host)));
+		return Q_WebServer_HostRules::hostName($host);
 	}
 
 	/**

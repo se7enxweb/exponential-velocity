@@ -1952,7 +1952,8 @@ class Q_WebServer_Cache
 		$host = $parsed['headers']['host'] ?? '';
 		// The path the client asked for: a host's URL rules may have rewritten 'path' internally (every page to
 		// /index.php), and keyed by that, every page of the host shared the first one's entry.
-		$parts = $host . ($parsed['_askedPath'] ?? $parsed['path']) . '?' . ($parsed['query'] ?? '');
+		// A "?" of the path itself is not where the query begins.
+		$parts = $host . str_replace('?', '%3F', (string) ($parsed['_askedPath'] ?? $parsed['path'])) . '?' . ($parsed['query'] ?? '');
 		// The document root the host is served from, so two names routed to
 		// different roots never share an entry, whatever else the key holds.
 		if (class_exists('Q_WebServer_Domains')) {

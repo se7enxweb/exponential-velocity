@@ -54,14 +54,16 @@ GD occasionally writes an empty file when encoding lossy WebP. The server detect
 Results are written under the app directory (or, when running standalone, the parent of `--root`):
 
 ```
-files/Q/cached/images/{url directory}/{name}/{w}x{h}.{format}
+files/Q/cached/images/{site}/{url directory}/{name}.{source format}/{w}x{h}.{format}
 ```
 
 For example, `/photos/hero.jpg?w=400` requested by a browser that accepts AVIF becomes:
 
 ```
-files/Q/cached/images/photos/hero/400x.avif
+files/Q/cached/images/3f1c0a9be27d/photos/hero.jpg/400x.avif
 ```
+
+`{site}` stands for the document root, so sites with images of the same name keep them apart.
 
 A conversion with no size is stored as `original.{format}`. Save-Data variants get an `_sd` suffix (`400x_sd.webp`), so visitors on metered connections and everyone else are cached separately.
 
