@@ -9578,7 +9578,8 @@ WORKER;
 		// (300), and is taken once.
 		$secret = Q_Config::get('Q', 'internal', 'secret', null);
 		$hasSecret = is_string($secret) && $secret !== '';
-		if (!$hasSecret && !self::isLocalRequest($parsed)) {
+		// The Platform's Q_Utils (--app mode) keeps the machine's secret to itself: there, one has to be set.
+		if (!$hasSecret && (!self::isLocalRequest($parsed) || !is_callable(array('Q_Utils', 'generateLocalSecret')))) {
 			return array('status' => 403,
 				'body' => json_encode(array('error' => 'Set Q.internal.secret to accept events from other servers')),
 				'headers' => array('Content-Type' => 'application/json'));
@@ -9598,7 +9599,7 @@ WORKER;
 				'body' => json_encode(array('error' => 'Message too old, or without its _timestamp')),
 				'headers' => array('Content-Type' => 'application/json'));
 		}
-		if (!Q::hasHandler($body['event'])) {
+		if (!self::isAppEvent($body['event'])) {
 			return array('status' => 404,
 				'body' => json_encode(array('error' => 'Unknown event')),
 				'headers' => array('Content-Type' => 'application/json'));
@@ -9652,6 +9653,26 @@ WORKER;
 		return array('status' => 200,
 			'body' => json_encode($result),
 			'headers' => array('Content-Type' => 'application/json'));
+	}
+
+	/**
+	 * Whether an event whose name came from a client has a handler of the
+	 * application. In --app mode Q is the Platform's class, which has no
+	 * hasHandler(); it finds its handlers on the include path.
+	 * @method isAppEvent
+	 * @static
+	 * @param {string} $name
+	 * @return {boolean}
+	 */
+	static function isAppEvent($name)
+	{
+		if (method_exists('Q', 'hasHandler')) return Q::hasHandler($name);
+		if (!is_string($name) or !preg_match('#^[A-Za-z0-9_\-]+(?:/[A-Za-z0-9_\-]+)*$#D', $name)) return false;
+		foreach (array('handlersBeforeEvent', 'handlersAfterEvent', 'handlersUsingRemote', 'handlersRemote') as $k) {
+			if (Q_Config::get('Q', $k, $name, null)) return true;
+		}
+		$file = 'handlers' . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $name);
+		return stream_resolve_include_path("$file.php") !== false or stream_resolve_include_path("$file.safe") !== false;
 	}
 
 	/**
