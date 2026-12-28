@@ -103,8 +103,7 @@ class Q_WebServer_Headers
 		// unless the caller marked it as the server's own (_server: an image
 		// variant, say).
 		if (is_array($headers)) {
-			$meta = is_resource($client) ? @stream_get_meta_data($client) : array();
-			Q_WebServer_ResponseHeaders::apply($headers, $requestHeaders['host'] ?? '', !empty($meta['crypto']),
+			Q_WebServer_ResponseHeaders::apply($headers, $requestHeaders['host'] ?? '', Q_WebServer::streamIsTls($client),
 				empty($response['_server']));
 		}
 

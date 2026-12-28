@@ -82,6 +82,8 @@ Create `config/server.json` next to your `web/` directory, or pass `--config=pat
 | `webserver.hotReload` | `false` | Watch `classes/`, `handlers/`, `config/` for changes. Auto-restarts on class/config changes. |
 | `webserver.cgi.patterns` | [] | Regex patterns for scripts that use php-cgi (legacy compatibility); a lone `"*"` means every script |
 | `webserver.cgi.binary` | auto | Path to php-cgi binary (auto-detected if not set) |
+| `webserver.cgi.timeout` | `30` | Seconds such a script may run. Then the visitor is answered 504, and the script and the programs it started get SIGTERM and, a second later, SIGKILL. `0` for no limit |
+| `webserver.cgi.processes` | `16` | How many such scripts run at once; further requests wait their turn |
 | `webserver.scripts` | (all) | Scripts that run when asked for by name, relative to the root (`["/index.php"]`). Any other `.php` goes to the front controller. See [Only the entry points run](#only-the-entry-points-run) |
 | `web.static.paths` | (all) | Patterns on a file's path below the root; only a matching file is sent as it is, any other goes to the front controller. See [Only the entry points run](#only-the-entry-points-run) |
 | `webserver.frontControllers` | `{}` | Path patterns to scripts, checked in order (`{"^/api/": "index_rest.php"}`); anything else goes to `index.php` |
@@ -455,6 +457,8 @@ Scripts matching `Q.webserver.cgi.patterns` run via `php-cgi` subprocess instead
 ```
 
 The tradeoff: CGI mode starts a fresh PHP interpreter per request (~50ms), so you don't get the preload speed benefit. Static files, caching, and everything else still work at full speed. Use this for third-party code you can't modify — your own code should use `Q_Response::header()` and the fork path for 100–300× concurrent capacity (measured).
+
+Each request waits for its script in a process of its own, so a slow script holds up nobody else. (Without `pcntl` and `posix`, as on Windows, the server itself waits for it.) `cgi.timeout` limits how long a script may run and `cgi.processes` how many run at once.
 
 The server auto-detects `php-cgi` on your system. Override with `cgi.binary`:
 

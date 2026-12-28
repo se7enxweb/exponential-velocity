@@ -1843,8 +1843,11 @@ class Q_Sapi
 		$_SERVER['PHP_SELF']       = $_SERVER['SCRIPT_NAME'] . $_SERVER['PATH_INFO'];
 		$_SERVER['REMOTE_ADDR']    = isset($parsed['remoteAddr']) ? $parsed['remoteAddr'] : '127.0.0.1';
 		if ($ct !== '') $_SERVER['CONTENT_TYPE'] = $ct;
-		foreach ($headers as $k => $v) {
-			$_SERVER['HTTP_' . strtoupper(str_replace('-', '_', $k))] = $v;
+		foreach ($headers as $k => $v) { // as Q_WebServer::headerVariables()
+			$name = 'HTTP_' . strtoupper(str_replace('-', '_', $k));
+			if ($name === 'HTTP_PROXY') continue;
+			if (strpos($k, '_') !== false and isset($headers[str_replace('_', '-', $k)])) continue;
+			$_SERVER[$name] = $v;
 		}
 
 		if (class_exists('Q_Request', false)

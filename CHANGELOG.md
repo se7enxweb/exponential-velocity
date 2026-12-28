@@ -75,6 +75,19 @@ edited down to what a reader actually needs.
   content, naming the file and saying that a restart is needed. Nothing is reloaded. Exponential's warm-up watches its
   class override array.
 
+### Fixed
+
+- **A script run through php-cgi (`Q.webserver.cgi.patterns`) no longer holds up other requests, and its time limit is
+  kept.** The server waited for the script itself, and past `Q.webserver.cgi.timeout` it went on waiting. Each such
+  request now has a process of its own, at most `Q.webserver.cgi.processes` (16) of them running a script at once. At
+  the limit the visitor is answered 504, and the script and the programs it started get SIGTERM and, a second later,
+  SIGKILL. A script that ran longer than 30 seconds until now needs a higher `Q.webserver.cgi.timeout`, or `0` for no
+  limit. Without `pcntl` and `posix` (Windows) the server still waits for the script, up to the limit.
+- **Such a script may write before it has read its input, or never read it.** Input and output are passed on together.
+- **Request headers become CGI variables as RFC 3875 names them, on every path that runs PHP.** `Proxy` is not passed on
+  as `HTTP_PROXY`, and a header with an underscore in its name no longer replaces the one with a dash. A php-cgi script
+  gets `CONTENT_TYPE` and `CONTENT_LENGTH` without `HTTP_` copies, the length being that of the body it is given.
+
 ## v0.0.4.100 — a worker whose database connection was cut is replaced instead of failing every request
 
 2026-12-24
