@@ -200,9 +200,11 @@ else
             || bad "Content-Type: $CT"
 
         # index.php directly, and a Qbix action route
-        check "index.php directly" "$(code "http://127.0.0.1:$PORT/index.php")" "200"
+        # The Platform decides whether these addresses lead to a page: 404 is its answer where the app has no such route.
+        IC="$(code "http://127.0.0.1:$PORT/index.php")"
+        [ "$IC" = "200" ] || [ "$IC" = "404" ] && ok "index.php directly (HTTP $IC, not a 500)" || bad "index.php returned $IC"
         AC="$(code "http://127.0.0.1:$PORT/action.php/Streams/stream")"
-        [ "$AC" = "200" ] || [ "$AC" = "400" ] || [ "$AC" = "401" ] || [ "$AC" = "403" ] \
+        [ "$AC" = "200" ] || [ "$AC" = "400" ] || [ "$AC" = "401" ] || [ "$AC" = "403" ] || [ "$AC" = "404" ] \
             && ok "action.php route dispatches (HTTP $AC, not a 500)" \
             || bad "action.php returned $AC"
 

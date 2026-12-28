@@ -219,11 +219,10 @@ jobs:
       - name: Platform compatibility audit
         run: |
           set -e
-          out=$(php tests/platform-compat.php "$GITHUB_WORKSPACE/.platform/platform")
+          out=$(php tests/platform-compat.php "$GITHUB_WORKSPACE/.platform/platform") || true
           echo "$out"
           echo "$out" | grep -q '^PASS:' \
-            || { echo "::warning::Platform compat audit did not PASS"; exit 0; }
-        continue-on-error: true
+            || { echo "::error::Platform compat audit did not PASS"; exit 1; }
 
       - name: Routing parity
         run: |
@@ -231,16 +230,13 @@ jobs:
           bash tests/fixtures/make-app.sh \
             "$GITHUB_WORKSPACE/.platform/platform" /tmp/TestApp 20099 >/dev/null
           out=$(QBIX_APP_DIR=/tmp/TestApp \
-            php tests/routing-parity.php "$GITHUB_WORKSPACE/.platform/platform")
+            php tests/routing-parity.php "$GITHUB_WORKSPACE/.platform/platform") || true
           echo "$out"
           echo "$out" | grep -q ' 0 failed' \
-            || { echo "::warning::Routing parity had failures"; exit 0; }
-        continue-on-error: true
+            || { echo "::error::Routing parity had failures"; exit 1; }
 
       - name: Dual-mode end-to-end probe
         run: bash tests/run-probe.sh "$GITHUB_WORKSPACE/.platform/platform"
-        continue-on-error: true
 
       - name: Dual-mode acceptance suite
         run: bash tests/run-modes.sh /tmp/TestApp "$GITHUB_WORKSPACE/.platform/platform"
-        continue-on-error: true

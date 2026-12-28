@@ -96,7 +96,7 @@ class Q_WebServer_Identity
 	 */
 	static function signClaim($claim)
 	{
-		$keyPair = Q_Utils::claimingKeyPair();
+		$keyPair = self::claimingKeyPair();
 		if (!$keyPair) return $claim;
 
 		if (empty($claim['ocp'])) $claim['ocp'] = 1;
@@ -126,14 +126,14 @@ class Q_WebServer_Identity
 		// Canonicalize — must strip sig[] before hashing (OCP convention)
 		$forSigning = $claim;
 		unset($forSigning['sig']);
-		$canonical = Q_Utils::jcsCanonicalize($forSigning);
+		$canonical = self::jcsCanonicalize($forSigning);
 
 		$privKey = openssl_pkey_get_private($keyPair['privateKeyPem']);
 		$derSig = '';
 		openssl_sign($canonical, $derSig, $privKey, OPENSSL_ALGO_SHA256);
 
 		$idx = array_search($signerKey, $keys, true);
-		$sigs[$idx] = base64_encode(Q_Utils::derToRawP256($derSig));
+		$sigs[$idx] = base64_encode(self::derToRawP256($derSig));
 		$claim['sig'] = $sigs;
 
 		return $claim;
@@ -150,7 +150,7 @@ class Q_WebServer_Identity
 	static function serverClaim($hostname)
 	{
 		$identity = self::serverIdentity();
-		$keyPair = Q_Utils::claimingKeyPair();
+		$keyPair = self::claimingKeyPair();
 		if (!$identity || !$keyPair) return null;
 
 		$claim = array(
@@ -173,7 +173,7 @@ class Q_WebServer_Identity
 		);
 
 		// Canonicalize: RFC 8785 / JCS — sorted keys, no sig field
-		$canonical = Q_Utils::jcsCanonicalize($claim);
+		$canonical = self::jcsCanonicalize($claim);
 
 		// Sign with ES256 (P-256 + SHA-256)
 		$privKey = openssl_pkey_get_private($keyPair['privateKeyPem']);
@@ -181,10 +181,152 @@ class Q_WebServer_Identity
 		openssl_sign($canonical, $derSig, $privKey, OPENSSL_ALGO_SHA256);
 
 		// Convert DER signature to raw r||s (64 bytes) for OCP wire format
-		$rawSig = Q_Utils::derToRawP256($derSig);
+		$rawSig = self::derToRawP256($derSig);
 
 		$claim['sig'] = array(base64_encode($rawSig));
 
 		return $claim;
+	}
+
+	// Kept here, not in Q_Utils: in --app mode that is the Platform's class, which has none of these.
+
+	/**
+	 * Get or generate a P-256 (ES256) key pair for OpenClaiming.
+	 * Separate from the TLS cert — this is for signing claims.
+	 * @method claimingKeyPair
+	 * @static
+	 * @return {array} With 'publicKeyPem', 'publicKeyBase64', 'privateKeyPem'
+	 */
+	static function claimingKeyPair()
+	{
+		$base = defined('APP_DIR') ? APP_DIR : dirname(Q_WebServer::$rootDir);
+		$localDir = $base . DS . 'local';
+		$pubFile = $localDir . DS . 'claim.pub';
+		$privFile = $localDir . DS . 'claim.key';
+
+		if (file_exists($pubFile) && file_exists($privFile)) {
+			$pubPem = file_get_contents($pubFile);
+			$privPem = file_get_contents($privFile);
+			// Extract raw public key bytes for data URI
+			$pubKey = openssl_pkey_get_public($pubPem);
+			$details = openssl_pkey_get_details($pubKey);
+			$derPub = $details['key'];
+			// Strip PEM headers to get base64
+			$b64 = str_replace(array("-----BEGIN PUBLIC KEY-----", "-----END PUBLIC KEY-----", "\n", "\r"), '', $derPub);
+			return array(
+				'publicKeyPem' => $pubPem,
+				'publicKeyBase64' => $b64,
+				'privateKeyPem' => $privPem,
+			);
+		}
+
+		if (!function_exists('openssl_pkey_new')) return null;
+
+		$key = openssl_pkey_new(array(
+			'curve_name' => 'prime256v1',
+			'private_key_type' => OPENSSL_KEYTYPE_EC,
+		));
+		if (!$key) return null;
+
+		$details = openssl_pkey_get_details($key);
+		openssl_pkey_export($key, $privPem);
+		$pubPem = $details['key'];
+
+		if (!is_dir($localDir)) @mkdir($localDir, 0700, true);
+		file_put_contents($pubFile, $pubPem);
+		file_put_contents($privFile, $privPem);
+		chmod($privFile, 0600);
+
+		$b64 = str_replace(array("-----BEGIN PUBLIC KEY-----", "-----END PUBLIC KEY-----", "\n", "\r"), '', $pubPem);
+
+		return array(
+			'publicKeyPem' => $pubPem,
+			'publicKeyBase64' => $b64,
+			'privateKeyPem' => $privPem,
+		);
+	}
+
+	/**
+	 * Convert DER-encoded ECDSA signature to raw r||s (64 bytes).
+	 * OCP uses raw r||s, OpenSSL produces DER.
+	 * @method derToRawP256
+	 * @static
+	 */
+	static function derToRawP256($der)
+	{
+		// DER: 30 <len> 02 <rlen> <r> 02 <slen> <s>
+		$offset = 2; // skip 30 <len>
+		if (ord($der[1]) > 127) $offset++; // long form length
+
+		// R
+		$rLen = ord($der[$offset + 1]);
+		$r = substr($der, $offset + 2, $rLen);
+		$offset += 2 + $rLen;
+
+		// S
+		$sLen = ord($der[$offset + 1]);
+		$s = substr($der, $offset + 2, $sLen);
+
+		// Strip leading zero padding, then pad to 32 bytes
+		$r = ltrim($r, "\x00");
+		$s = ltrim($s, "\x00");
+		$r = str_pad($r, 32, "\x00", STR_PAD_LEFT);
+		$s = str_pad($s, 32, "\x00", STR_PAD_LEFT);
+
+		return $r . $s; // 64 bytes
+	}
+
+	/**
+	 * Convert raw r||s (64 bytes) back to DER for OpenSSL verification.
+	 * @method rawToDerP256
+	 * @static
+	 */
+	static function rawToDerP256($raw)
+	{
+		$r = substr($raw, 0, 32);
+		$s = substr($raw, 32, 32);
+
+		// Add leading zero if high bit set (positive integer in ASN.1)
+		if (ord($r[0]) >= 0x80) $r = "\x00" . $r;
+		if (ord($s[0]) >= 0x80) $s = "\x00" . $s;
+
+		$rEnc = "\x02" . chr(strlen($r)) . $r;
+		$sEnc = "\x02" . chr(strlen($s)) . $s;
+		$body = $rEnc . $sEnc;
+
+		return "\x30" . chr(strlen($body)) . $body;
+	}
+
+	/**
+	 * RFC 8785 / JCS canonicalization — sorted keys, deterministic JSON.
+	 * Compatible with Q_Data::canonicalize() in the Platform.
+	 * @method jcsCanonicalize
+	 * @static
+	 */
+	static function jcsCanonicalize($data)
+	{
+		if (is_array($data)) {
+			if (self::isAssoc($data)) {
+				ksort($data, SORT_STRING);
+				$parts = array();
+				foreach ($data as $k => $v) {
+					$parts[] = json_encode($k) . ':' . self::jcsCanonicalize($v);
+				}
+				return '{' . implode(',', $parts) . '}';
+			} else {
+				$parts = array();
+				foreach ($data as $v) {
+					$parts[] = self::jcsCanonicalize($v);
+				}
+				return '[' . implode(',', $parts) . ']';
+			}
+		}
+		return json_encode($data, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+	}
+
+	private static function isAssoc($arr)
+	{
+		if (!is_array($arr) || $arr === array()) return false;
+		return array_keys($arr) !== range(0, count($arr) - 1);
 	}
 }

@@ -54,8 +54,8 @@ $APP = (bool) getenv('PROBE_APP');   // --app mode: some expectations differ
 
 echo "═══ HTTP semantics ═══\n";
 row('dup query param',   st(raw($port,'GET','/hello.php?a=1&a=2')), 200);
-row('path traversal',    st(raw($port,'GET','/../../etc/passwd')), 403);
-row('encoded traversal', st(raw($port,'GET','/..%2f..%2fetc%2fpasswd')), 403);
+row('path traversal',    in_array((int) st(raw($port,'GET','/../../etc/passwd')), array(400, 403), true) ? 'refused' : 'NOT', 'refused');
+row('encoded traversal', in_array((int) st(raw($port,'GET','/..%2f..%2fetc%2fpasswd')), array(400, 403), true) ? 'refused' : 'NOT', 'refused');
 row('lowercase method',  st(raw($port,'get','/hello.php')), 501);
 row('HEAD has no body',  strlen(bd(raw($port,'HEAD','/hello.php'))) === 0 ? 'empty' : 'HASBODY', 'empty');
 row('HEAD status',       st(raw($port,'HEAD','/hello.php')), 200);

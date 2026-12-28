@@ -69,7 +69,8 @@ edited down to what a reader actually needs.
 
 ### Fixed
 
-- **`--app` starts again with a current Qbix Platform**, whose event loop class has no name to show in the start banner.
+- **`--app` starts again with a current Qbix Platform**, whose event loop class has no name to show in the start banner. The
+  server's signed identity works there too. The automatic check of this mode now fails when something in it does.
 
 ## v0.0.4.101 — rules for folders and the server's own addresses hold for every way of asking
 

@@ -78,6 +78,7 @@ PHP
 cp "$TARGET/web/index.php" "$TARGET/web/action.php"
 echo '<?php echo "plain-php-ok";' > "$TARGET/web/plain.php"
 echo 'static-file-ok' > "$TARGET/web/static.txt"
+echo 'User-agent: *' > "$TARGET/web/robots.txt"
 
 # The probe drives the SAME fixtures in both modes, so copy them all rather
 # than a hand-maintained list -- every fixture added for standalone was
