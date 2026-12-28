@@ -3,7 +3,7 @@
 > **A historical note.** This is the release note of the upstream Qbix engine's
 > v1.5.0, the engine Velocity was forked from (the number `QBIX_SERVER_VERSION`
 > still carries). It is not a Velocity release. Velocity's releases are
-> numbered `v0.0.4.N`; what each one changed is in [CHANGELOG.md](CHANGELOG.md)
+> numbered `v0.0.4.N` and, from v0.0.5.0, `v0.0.5.N`; what each one changed is in [CHANGELOG.md](CHANGELOG.md)
 > and on the [releases page](https://github.com/se7enxweb/exponential-velocity/releases).
 > Where this note no longer matches the code it says so below.
 

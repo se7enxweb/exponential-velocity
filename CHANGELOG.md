@@ -54,8 +54,8 @@ At release time:
    ```
 6. Commit, then tag that commit.
 
-Only the last position increments: `0.0.4.9` → `0.0.4.10` → `0.0.4.11`, never
-`0.0.5.0`. The last position is an integer and keeps counting; moving anything
+Only the last position increments: `0.0.5.9` → `0.0.5.10` → `0.0.5.11`, never
+`0.0.6.0`. The last position is an integer and keeps counting; moving anything
 above it is a decision about what the release *means*, not a consequence of
 reaching nine.
 
@@ -66,6 +66,15 @@ edited down to what a reader actually needs.
 ---
 
 ## Unreleased
+
+## v0.0.5.0 — `--app` works with the current Qbix Platform
+
+**Installed with Composer? Change the requirement to `~0.0.5.0`.** A requirement such as `~0.0.4.101` ends before 0.0.5.0,
+so Composer stays on the last 0.0.4 release and does not say that there is a newer one:
+
+```bash
+composer require "se7enxweb/exponential-velocity:~0.0.5.0"
+```
 
 ### Fixed
 
