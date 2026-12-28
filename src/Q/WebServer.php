@@ -3389,7 +3389,10 @@ class Q_WebServer
 		// ── Keep-alive decision ──────────────────────────
 		static $keepAliveTimeout = null;
 		if ($keepAliveTimeout === null) $keepAliveTimeout = (float) Q_Config::get('Q', 'webserver', 'keepAlive', 'timeout', 15);
-		$shouldKeepAlive = !empty($parsed['_keepAlive']) && self::$lastStatus < 500;
+		// A connection a child process answers on (a large file) is closed here
+		// already; kept, it would count as open for the whole keep-alive time.
+		$shouldKeepAlive = !empty($parsed['_keepAlive']) && self::$lastStatus < 500
+			&& is_resource($client);
 
 		if ($shouldKeepAlive) {
 			// Keep leftover data for pipelined requests

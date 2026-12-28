@@ -83,6 +83,10 @@ edited down to what a reader actually needs.
   the limit the visitor is answered 504, and the script and the programs it started get SIGTERM and, a second later,
   SIGKILL. A script that ran longer than 30 seconds until now needs a higher `Q.webserver.cgi.timeout`, or `0` for no
   limit. Without `pcntl` and `posix` (Windows) the server still waits for the script, up to the limit.
+- **A connection that carried a static file over 1 MB is counted as closed as soon as it is handed on.** A process of
+  its own sends such a file and ends the connection, but the server counted it as open for the keep-alive time (15
+  seconds), so many large downloads in that time reached `Q.webserver.maxConnections` and other requests were answered
+  503.
 - **Such a script may write before it has read its input, or never read it.** Input and output are passed on together.
 - **Request headers become CGI variables as RFC 3875 names them, on every path that runs PHP.** `Proxy` is not passed on
   as `HTTP_PROXY`, and a header with an underscore in its name no longer replaces the one with a dash. A php-cgi script
