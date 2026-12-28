@@ -336,11 +336,30 @@ pp_check('...which is not a fork of the server (it ran qbixserver.php itself)',
 	strpos((string) @file_get_contents("/proc/$wpid/cmdline"), 'qbixserver.php') !== false, true);
 pp_check('...and workers are reused (at most 2 pids for 4 requests)', count($pids) <= 2, true);
 
-$sockets = 0;
-foreach (glob("/proc/$wpid/fd/*") ?: array() as $fd) {
-	if (strpos((string) @readlink($fd), 'socket:') === 0) ++$sockets;
+function pp_sockets($pid)
+{
+	$found = array();
+	foreach (glob("/proc/$pid/fd/*") ?: array() as $fd) {
+		$to = (string) @readlink($fd);
+		if (strpos($to, 'socket:') === 0) $found[] = $to;
+	}
+	return $found;
 }
-pp_check('a worker holds one socket: its connection to the server', $sockets, 1);
+// The compat layer keeps one curl handle per worker (Q_WebServer_Compat::curlHandle()). A libcurl without eventfd,
+// such as 7.74, wakes itself through a pair of sockets, which belong to the handle: how many, this libcurl says itself.
+$ofCurl = 0;
+if (function_exists('curl_init')) {
+	$before = count(pp_sockets(getmypid()));
+	$h = curl_init('file://' . __FILE__);
+	curl_setopt_array($h, array(CURLOPT_NOBODY => true, CURLOPT_RETURNTRANSFER => true));
+	curl_exec($h);
+	$ofCurl = count(pp_sockets(getmypid())) - $before;
+	unset($h);
+}
+$held = pp_sockets($wpid);
+pp_check('a worker holds one socket, its connection to the server, beside those of its curl handle',
+	in_array(count($held), array(1, 1 + $ofCurl), true) ? 'yes' : count($held) . ", curl: $ofCurl", 'yes');
+pp_check('...none of them is one the server holds', array_intersect($held, pp_sockets($server)), array());
 pp_check('...and no visitor\'s connection to the server\'s port', rh_tcp_held($wpid, $port), 0);
 
 // maxRequests 5: a worker that has served five leaves and is replaced.

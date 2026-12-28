@@ -44,7 +44,9 @@ check('not configured: upstream target unchanged', Q_WebServer_Upstream::target(
 $marker = "$dir/reported";
 Q_Config::set('Q', 'webserver', 'hostFallback', array('upstream' => '127.0.0.1:7080', 'errors' => 3, 'window' => 60,
 	'hold' => 300, 'stateDir' => $dir,
-	'report' => 'printf "%s|%s" "$VC_FALLBACK_HOST" "$VC_FALLBACK_CAUSE" > ' . escapeshellarg($marker)));
+	'report' => 'printf "%s|%s" "$VC_FALLBACK_HOST" "$VC_FALLBACK_CAUSE" > ' . escapeshellarg("$marker.new")
+		// Under its name only when it is complete: the loop below waits for the file.
+		. ' && mv ' . escapeshellarg("$marker.new") . ' ' . escapeshellarg($marker)));
 check('configured', $F::configured(), true);
 $F::record('a.example', 502, '/x');
 $F::record('a.example', 404, '/y');

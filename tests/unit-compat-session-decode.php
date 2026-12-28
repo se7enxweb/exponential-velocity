@@ -56,7 +56,6 @@ $cases = array(
 	'empty' => array(),
 );
 if (PHP_VERSION_ID >= 80100) $cases['enum'] = array('suit' => constant('SdSuit::Spades'), 'after' => 'ok');
-else echo "  skip  enum: enums are PHP 8.1\n";
 
 $dir = sys_get_temp_dir() . DS . 'qbix-sessdecode-' . getmypid();
 @mkdir($dir, 0700, true);
@@ -64,16 +63,18 @@ ini_set('session.save_path', $dir);
 ini_set('session.save_handler', 'files');   // not whatever the host's php.ini names (redis, say)
 ini_set('session.serialize_handler', 'php');
 ini_set('session.use_cookies', '0');
-ini_set('session.use_only_cookies', '0');
 ini_set('session.cache_limiter', '');
-session_start();
+// Nothing is printed before this: PHP starts no session after output, and every comparison below would be of nothing.
+sd_check('PHP\'s own session started', session_start(), headers_sent($hf, $hl) ? "output from $hf:$hl" : '');
+if (PHP_VERSION_ID < 80100) echo "  skip  enum: enums are PHP 8.1\n";
 
 $decode = new ReflectionMethod('Q_WebServer_Compat', 'unserializeSession');
-$decode->setAccessible(true);
+if (PHP_VERSION_ID < 80100) $decode->setAccessible(true);
 
 foreach ($cases as $label => $values) {
 	$_SESSION = $values;
 	$encoded = session_encode();
+	sd_check("$label: PHP encoded it", !$values or (is_string($encoded) and $encoded !== ''));
 	$warnings = array();
 	set_error_handler(function ($no, $str) use (&$warnings) { $warnings[] = $str; return true; });
 	$got = $decode->invoke(null, $encoded);
