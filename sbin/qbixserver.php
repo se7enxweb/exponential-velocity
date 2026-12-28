@@ -1888,6 +1888,15 @@ fwrite(STDERR, "  │" . str_pad("  Ctrl+C to stop", $W) . "│\n");
 fwrite(STDERR, "  └" . str_repeat('─', $W) . "┘\n");
 fwrite(STDERR, "\n");
 
+// Listening on this machine only, the server is reached by visitors through a proxy on it. One that says nothing of
+// the visitor cannot be told from a program here (Q_WebServer::isLocalRequest()); the setting answers it either way.
+if ((in_array($opts['host'], array('localhost', '::1', '[::1]'), true) || strncmp((string) $opts['host'], '127.', 4) === 0)
+	&& Q_Config::get('Q', 'dashboard', 'local', null) === null
+	&& (int) Q_Config::get('Q', 'webserver', 'instance', 0) === 0) {
+	fwrite(STDERR, "  Warning: the server listens on this machine only. If visitors reach it through a proxy here, set"
+		. " Q.dashboard.local to false; true keeps the dashboard open to programs on this machine without this line.\n");
+}
+
 // ── Open browser if requested ──
 $openPath = $opts['open']
 	?? Q_Config::get('Q', 'webserver', 'open', null);

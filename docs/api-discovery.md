@@ -73,6 +73,16 @@ An AI assistant connected to your Velocity server can call your handlers directl
 | curl | `/Q/health` | `curl https://host/Q/health` |
 | Monitoring | `/Q/health` | Uptime checks, Prometheus, etc. |
 
+`/.well-known/openapi.json` and `/.well-known/mcp.json` are public: anyone who can reach the server reads the names of
+the application's handlers there. To keep them for administrators:
+
+```json
+{ "Q": { "webserver": { "builtin": { "visitors": {
+  "/.well-known/openapi.json": false,
+  "/.well-known/mcp.json": false
+} } } } }
+```
+
 `Q.federation.advertise: false` turns off `/.well-known/qbix.json` (it then answers 404); `Q.federation.advertisePlugins` and `Q.federation.advertiseApps` choose what it lists.
 
 ### `/.well-known/openclaiming/{hostname}/server.json` — OpenClaiming

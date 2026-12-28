@@ -81,6 +81,37 @@ check('a message without its time', $send(array(), $away)[0], 401);
 check('an event without a handler', $send(array('_timestamp' => time()), $away, 's1', 'none/such')[0], 404);
 check('a name with a path in it', $send(array('_timestamp' => time()), $away, 's1', '../web/index')[0], 404);
 
+// ── Taken once, whichever server on the port answers, and across a reload ──
+$count = function ($port, $n, $b) {
+	$ran = 0;
+	for ($i = 0; $i < $n; ++$i) if (strpos(ev_post($port, $b, array('X-Q-HMAC' => hash_hmac('sha1', $b, 's1')))[1], 'hello') !== false) ++$ran;
+	return $ran;
+};
+$message = function ($id) { return json_encode(array('event' => 'greet/visitor', 'params' => array('name' => 'Ann'), '_timestamp' => time(), '_msgId' => $id)); };
+$port = rh_start('several', array('Q' => array('internal' => array('secret' => 's1'), 'webserver' => array('instances' => 4))), 1);
+sleep(3); // all four listen
+check('four servers were started', count(glob("$base/several*.pid")), 4);
+check('one message, sent 24 times to four servers, runs once', $count($port, 24, $message('several')), 1);
+foreach (array(1, 2, 3) as $i) if ($pid = (int) @file_get_contents("$base/several.$i.pid")) posix_kill($pid, SIGTERM);
+
+$port = rh_start('reload', array('Q' => array('internal' => array('secret' => 's1'))), 1);
+$b = $message('reload');
+check('before a reload', $count($port, 1, $b), 1);
+posix_kill(rh_server_pid('reload'), SIGHUP);
+sleep(4);
+for ($i = 0; $i < 40 and !($s = @stream_socket_client("tcp://127.0.0.1:$port", $e, $m, 1)); ++$i) usleep(250000);
+if ($s) fclose($s);
+check('the same message after a reload', $count($port, 1, $b), 0);
+check('another one after a reload', $count($port, 1, $message('reload2')), 1);
+
+// ── Where the ids cannot be kept ──
+file_put_contents("$base/file", '');
+$port = rh_start('nodir', array('Q' => array('internal' => array('secret' => 's1', 'seenDir' => "$base/file"))), 1);
+check('one server: it remembers by itself', $count($port, 3, $message('nodir')), 1);
+$port = rh_start('nodir2', array('Q' => array('internal' => array('secret' => 's1', 'seenDir' => "$base/file"), 'webserver' => array('reusePort' => true))), 1);
+$b = $message('nodir2');
+check('several: refused, not run twice', ev_post($port, $b, array('X-Q-HMAC' => hash_hmac('sha1', $b, 's1')))[0], 503);
+
 // ── Without a secret, only from this machine itself, signed with its own ──
 require_once dirname(__DIR__) . '/src/Q.php';
 define('APP_DIR', $base);

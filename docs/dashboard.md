@@ -522,7 +522,7 @@ The same rule on HTTP/1.1 and HTTP/2, for `/Q/panel` and everything under `/Q/ap
 
 | From | Allowed when |
 |---|---|
-| This machine | always. A request that a proxy on this machine passed on is not one of them: it names a site as its host or carries a forwarding header (`X-Forwarded-For`, `Forwarded`, `Via` ...). Behind a proxy that does neither, set `Q.dashboard.local` to `false`; then only a credential counts |
+| This machine | always. A request that a proxy on this machine passed on is not one of them: it names a site as its host or carries a forwarding header (`X-Forwarded-For`, `Forwarded`, `Via` ...). Two kinds of proxy cannot be told from a program here: one that passes neither the visitor's address nor the host (nginx with `proxy_pass` alone), and one that passes the host but no address, when a visitor asks for `Host: localhost` and gets its default site. Let the proxy send `X-Forwarded-For`, or set `Q.dashboard.local` to `false`; then only a credential counts. A server that listens on a loopback address and has no `Q.dashboard.local` says this once when it starts |
 | Anywhere else | a password is set, or the default key is in force (the page shows its login form; every API call but `auth/login` needs the session it gives), **or** the request carries the dashboard token or a panel session, **or** `Q.panel.remote` or `Q.dashboard.remote` is `true` |
 
 Anything else gets the server's own 403 page, which says how to set a password.
@@ -540,6 +540,10 @@ document root is served as any other file of the site.
 ```json
 { "Q": { "webserver": { "builtin": { "visitors": { "/Q/docs": true, "/Q/docs/": true } } } } }
 ```
+
+`/.well-known/openapi.json` and `/.well-known/mcp.json` are on the list too. They are public and name the handlers
+of the application; `"/.well-known/openapi.json": false` and `"/.well-known/mcp.json": false` close them
+([api-discovery.md](api-discovery.md)).
 
 The short version, for a first sign-in: [panel.md](panel.md).
 

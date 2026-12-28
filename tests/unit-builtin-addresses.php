@@ -104,11 +104,25 @@ check('the default key from outside', ba_ask($plain, 'POST', '/Q/api/auth/login'
 check('the default key behind a proxy', ba_ask($plain, 'POST', '/Q/api/auth/login', $callers['by proxy'], $b)[0] === 200, false);
 check('the default key from this machine', ba_ask($plain, 'POST', '/Q/api/auth/login', $callers['machine'], $b)[0], 200);
 $any = rh_start('e', array('Q' => array('panel' => array('defaultLocalOnly' => false), 'dashboard' => array('local' => false),
-	'webserver' => array('builtin' => array('visitors' => array('/Q/docs' => true, '/Q/docs/' => true, '/Q/shell/' => false))))), 1);
+	'webserver' => array('builtin' => array('visitors' => array('/Q/docs' => true, '/Q/docs/' => true, '/Q/shell/' => false,
+		'/.well-known/openapi.json' => false, '/.well-known/mcp.json' => false))))), 1);
 check('the default key from outside, where it is allowed', ba_ask($any, 'POST', '/Q/api/auth/login', $callers['visitor'], $b)[0], 200);
 check('Q.dashboard.local false: this machine is asked for a credential', ba_ask($any, 'GET', '/Q/stats', $callers['machine'])[0], 403);
 check('an address opened by the settings', ba_ask($any, 'GET', '/Q/docs/raw/panel.md', $callers['visitor'])[0], 200);
 check('an address closed by the settings', ba_ask($any, 'GET', '/Q/shell/shell.js', $callers['visitor'])[0], 403);
+foreach (array('openapi.json', 'openapi', 'mcp.json', 'mcp') as $f) {
+	check("$f closed by the settings", ba_ask($any, 'GET', "/.well-known/$f", $callers['visitor'])[0], 403);
+	check("$f is public otherwise", ba_ask($plain, 'GET', "/.well-known/$f", $callers['visitor'])[0], 200);
+}
+check('qbix.json is not affected', ba_ask($any, 'GET', '/.well-known/qbix.json', $callers['visitor'])[0], 200);
+
+// ── A server on a loopback address says once that a proxy may stand before it ──
+$said = 'set Q.dashboard.local to false';
+check('the start says it', substr_count(rh_log('d'), $said), 1);
+check('not when the setting is there', substr_count(rh_log('e'), $said), 0);
+$GLOBALS['rh_extra_args'] = array('--host=0.0.0.0');
+rh_start('f', array('Q' => array('x' => 1)), 1);
+check('not when it listens on every address', substr_count(rh_log('f'), $said), 0);
 
 if (getenv('QBIX_BUILTIN_TABLE')) foreach ($table as $k => $t) {
 	echo "ROW\t$k";

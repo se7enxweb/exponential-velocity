@@ -7597,9 +7597,13 @@ WORKER;
 	 * request relayed for a visitor does. An address that is missing or unknown
 	 * counts as remote: the admin surface fails closed.
 	 *
-	 * A proxy on this machine that passes neither the visitor's address nor the
-	 * host asked for cannot be told from a program on it. Behind such a one, set
-	 * Q.dashboard.local to false: then only a credential counts.
+	 * A proxy on this machine that says nothing of the visitor cannot always be
+	 * told from a program on it: one that passes neither the visitor's address
+	 * nor the host asked for, and one that passes the host but no address, when
+	 * a visitor asks it for "Host: localhost" and it answers with its default
+	 * site. Behind such a one, set Q.dashboard.local to false: then only a
+	 * credential counts. The server says so when it starts on a loopback address
+	 * (sbin/qbixserver.php).
 	 *
 	 * @method isLocalRequest
 	 * @static
@@ -9604,20 +9608,16 @@ WORKER;
 		// One without an id is known by its signature.
 		$msgId = (string) ($body['_msgId'] ?? '');
 		if ($msgId === '') $msgId = hash_hmac('sha256', $parsed['body'], $secret);
-		if ($msgId) {
-			// Evict expired entries
-			$now = time();
-			foreach (self::$seenMessages as $id => $ts) {
-				if ($now - $ts > self::$seenMessageTTL) unset(self::$seenMessages[$id]);
-			}
-			// Check if already seen
-			if (isset(self::$seenMessages[$msgId])) {
-				return array('status' => 200,
-					'body' => json_encode(array('_duplicate' => true, '_msgId' => $msgId)),
-					'headers' => array('Content-Type' => 'application/json'));
-			}
-			// Mark as seen
-			self::$seenMessages[$msgId] = $now;
+		$first = self::firstSight($msgId);
+		if ($first === null) {
+			return array('status' => 503,
+				'body' => json_encode(array('error' => 'Cannot keep the ids of events; see Q.internal.seenDir')),
+				'headers' => array('Content-Type' => 'application/json'));
+		}
+		if (!$first) {
+			return array('status' => 200,
+				'body' => json_encode(array('_duplicate' => true, '_msgId' => $msgId)),
+				'headers' => array('Content-Type' => 'application/json'));
 		}
 
 		// Check fingerprint against known peers
@@ -9652,6 +9652,67 @@ WORKER;
 		return array('status' => 200,
 			'body' => json_encode($result),
 			'headers' => array('Content-Type' => 'application/json'));
+	}
+
+	/**
+	 * Whether a message id is new, and from now on known: true the first time,
+	 * false after that, null when that cannot be said.
+	 *
+	 * Several servers can answer one port (Q.webserver.instances, reusePort) and
+	 * a reload starts a new process, so an id is a file, created by whoever comes
+	 * first, in a directory all of them see: Q.internal.seenDir, or one of the
+	 * server's user in the system's temporary directory. Where no such directory
+	 * can be had, a server alone on its port remembers by itself; one of several
+	 * says null.
+	 *
+	 * @method firstSight
+	 * @static
+	 * @param {string} $msgId
+	 * @return {boolean|null}
+	 */
+	private static function firstSight($msgId)
+	{
+		static $dir = null, $swept = 0;
+		$now = time();
+		if ($dir === null) {
+			$uid = function_exists('posix_geteuid') ? posix_geteuid() : 0;
+			$dir = (string) Q_Config::get('Q', 'internal', 'seenDir', '');
+			if ($dir === '') {
+				$dir = rtrim(sys_get_temp_dir(), '/\\') . DIRECTORY_SEPARATOR . 'qbix-events-' . $uid . '-'
+					. substr(hash('sha256', self::$rootDir . "\0" . self::$port), 0, 16);
+			}
+			if (!is_dir($dir)) @mkdir($dir, 0700, true);
+			clearstatcache(true, $dir);
+			// A directory of someone else's could be emptied by them.
+			if (!is_dir($dir) or is_link($dir) or !is_writable($dir)
+				or (function_exists('posix_geteuid') and (@fileowner($dir) !== $uid or (@fileperms($dir) & 0022)))) {
+				self::console("  Warning: the ids of events cannot be kept in $dir; set Q.internal.seenDir to a directory only the server's user may write\n");
+				$dir = '';
+			}
+		}
+		if ($dir === '') {
+			if (Q_Config::get('Q', 'webserver', 'reusePort', false)) return null;
+			foreach (self::$seenMessages as $id => $ts) {
+				if ($now - $ts > self::$seenMessageTTL) unset(self::$seenMessages[$id]);
+			}
+			if (isset(self::$seenMessages[$msgId])) return false;
+			self::$seenMessages[$msgId] = $now;
+			return true;
+		}
+		if ($now - $swept > 60) {
+			$swept = $now;
+			foreach ((array) @scandir($dir) as $f) {
+				if (strlen((string) $f) === 64 and $now - (int) @filemtime("$dir/$f") > self::$seenMessageTTL) @unlink("$dir/$f");
+			}
+		}
+		$file = $dir . DIRECTORY_SEPARATOR . hash('sha256', $msgId);
+		$h = @fopen($file, 'x');
+		if ($h) {
+			fclose($h);
+			return true;
+		}
+		clearstatcache(true, $file);
+		return is_file($file) ? false : null;
 	}
 
 	/**

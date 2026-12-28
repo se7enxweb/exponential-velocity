@@ -4,7 +4,8 @@
  */
 
 /**
- * Who may ask for the server's own addresses, everything under /Q/.
+ * Who may ask for the server's own addresses, everything under /Q/ and the
+ * description of its API below /.well-known/.
  *
  * One list, VISITORS: what is meant for whoever visits the server. Every other
  * address under /Q/ answers only an administrator: this machine
@@ -48,7 +49,13 @@ class Q_WebServer_Builtin
 		'/Q/prism.css' => 'file',
 		'/Q/shell/' => 'file',
 		'/Q/plugins/' => 'file',
+		// What the server offers to API tools: its events and the names of the application's handlers.
+		'/.well-known/openapi.json' => 'description',
+		'/.well-known/mcp.json' => 'description',
 	);
+
+	/** @var array another name of an address => the one the list has */
+	const ALSO = array('/.well-known/openapi' => '/.well-known/openapi.json', '/.well-known/mcp' => '/.well-known/mcp.json');
 
 	/** @var array below an address of the list, yet not for visitors */
 	const NOT_VISITORS = array('/Q/api/images/');
@@ -64,7 +71,9 @@ class Q_WebServer_Builtin
 	static function refusal(array $parsed)
 	{
 		$path = (string) ($parsed['path'] ?? '');
-		if (strncmp($path, '/Q/', 3) !== 0) return null;
+		$path = self::ALSO[$path] ?? $path;
+		if (strncmp($path, '/Q/', 3) !== 0
+			and (strncmp($path, '/.well-known/', 13) !== 0 or !isset(self::VISITORS[$path]))) return null;
 		if (self::forVisitors($path) or Q_WebServer::adminAllowed($parsed)) return null;
 		return Q_WebServer::adminRefusal($parsed);
 	}
