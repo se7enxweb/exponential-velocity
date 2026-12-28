@@ -234,8 +234,10 @@ check('the chunked terminator goes through writeAll',
 check('no bare fwrite remains on the streaming client',
 	preg_match_all('/@fwrite\(\$_streamingClient/', $wsSrc), 0);
 
+// Written while the script's output is read, so piece by piece: each write goes
+// on from what the last one took. unit-cgi-carveout.php sends 3 MB through it.
 check('the CGI request body is written in full',
-	(bool) preg_match('/self::writeAll\(\$pipes\[0\], \$parsed\[\x27body\x27\]\)/', $wsSrc),
+	(bool) preg_match('/@fwrite\(\$in, substr\(\$body, \$written, \d+\)\);\s*\$written \+= \(int\) \$n;/', $wsSrc),
 	true);
 
 if ($fail) {
