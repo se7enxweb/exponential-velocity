@@ -1867,7 +1867,8 @@ fwrite(STDERR, "  ├" . str_repeat('─', $W) . "┤\n");
 // The loop the server runs, as Q_Evented chose it (Q.webserver.eventLoop,
 // QBIX_EVENT_LOOP or auto), not a guess from which classes exist: Io\Poll is
 // opt-in, so a PHP that has it may well run stream_select.
-$evLoop = Q_Evented::label();
+// In --app mode the Platform's own Q_Evented is the one loaded, and it may have no label().
+$evLoop = method_exists('Q_Evented', 'label') ? Q_Evented::label() : 'event loop of the Platform';
 fwrite(STDERR, "  │" . str_pad("  Dashboard: /Q/dashboard", $W) . "│\n");
 fwrite(STDERR, "  │" . str_pad("  Health:    /Q/health", $W) . "│\n");
 fwrite(STDERR, "  │" . str_pad("  Docs:      /Q/docs", $W) . "│\n");
