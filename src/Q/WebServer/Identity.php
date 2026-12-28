@@ -27,7 +27,7 @@ class Q_WebServer_Identity
 		$sf = Q_Config::get('Q', 'internal', 'sigField', 'sig');
 		$fieldKey = "Q.$sf";
 		$receivedSig = $data[$fieldKey] ?? ($data['Q'][$sf] ?? null);
-		if (!$receivedSig) return false;
+		if (!is_string($receivedSig) || $receivedSig === '') return false;
 
 		// Remove sig, recompute
 		unset($data[$fieldKey]);

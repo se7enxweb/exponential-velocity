@@ -9127,7 +9127,7 @@ WORKER;
 						'responses' => array(
 							'200' => array('description' => 'Event result'),
 							'401' => array('description' => 'Invalid signature'),
-							'403' => array('description' => 'Unknown peer'),
+							'403' => array('description' => 'Unknown peer, or no Q.internal.secret is set and the event is from another machine'),
 						),
 					),
 				),
@@ -9521,9 +9521,30 @@ WORKER;
 	static function handleRemoteEvent($parsed)
 	{
 		$body = json_decode($parsed['body'], true);
-		if (!$body || empty($body['event'])) {
+		if (!is_array($body) || empty($body['event']) || !is_string($body['event'])
+			|| (isset($body['_msgId']) && !is_scalar($body['_msgId']))) {
 			return array('status' => 400,
 				'body' => json_encode(array('error' => 'Missing event')),
+				'headers' => array('Content-Type' => 'application/json'));
+		}
+
+		// Verify signature — check X-Q-HMAC header (Platform convention)
+		// or Q.sig in body (Q_Utils::sign convention). Either is valid.
+		// Without Q.internal.secret the sender signs with this machine's own
+		// (Q_Utils::generateLocalSecret()), so only this machine can send one.
+		$secret = Q_Config::get('Q', 'internal', 'secret', null);
+		$hasSecret = is_string($secret) && $secret !== '';
+		if (!$hasSecret && !self::isLocalRequest($parsed)) {
+			return array('status' => 403,
+				'body' => json_encode(array('error' => 'Set Q.internal.secret to accept events from other servers')),
+				'headers' => array('Content-Type' => 'application/json'));
+		}
+		if (!$hasSecret) $secret = Q_Utils::generateLocalSecret();
+		$hmacHeader = (string) ($parsed['headers']['x-q-hmac'] ?? '');
+		if (!Q_WebServer_Identity::verify($body, $secret)
+			&& !($hmacHeader !== '' && hash_equals(hash_hmac('sha1', $parsed['body'], $secret), $hmacHeader))) {
+			return array('status' => 401,
+				'body' => json_encode(array('error' => 'Invalid signature')),
 				'headers' => array('Content-Type' => 'application/json'));
 		}
 
@@ -9543,22 +9564,6 @@ WORKER;
 			}
 			// Mark as seen
 			self::$seenMessages[$msgId] = $now;
-		}
-
-		// Verify signature — check X-Q-HMAC header (Platform convention)
-		// or Q.sig in body (Q_Utils::sign convention). Either is valid.
-		$secret = Q_Config::get('Q', 'internal', 'secret', null);
-		if ($secret) {
-			$hmacHeader = $parsed['headers']['x-q-hmac'] ?? '';
-			$bodyValid = Q_WebServer_Identity::verify($body, $secret);
-			$headerValid = $hmacHeader && hash_equals(
-				hash_hmac('sha1', $parsed['body'], $secret), $hmacHeader
-			);
-			if (!$bodyValid && !$headerValid) {
-				return array('status' => 401,
-					'body' => json_encode(array('error' => 'Invalid signature')),
-					'headers' => array('Content-Type' => 'application/json'));
-			}
 		}
 
 		// Check fingerprint against known peers

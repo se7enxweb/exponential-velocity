@@ -525,6 +525,14 @@ class Q
 			}
 		}
 
+		// A handler is a function of the application, never one of PHP's own:
+		// an event name may come from a client.
+		static $own = array();
+		if (!isset($own[$funcName])) {
+			$own[$funcName] = !(new \ReflectionFunction($funcName))->isInternal();
+		}
+		if (!$own[$funcName]) return null;
+
 		$args = array(&$params, &$result);
 		return call_user_func_array($funcName, $args);
 	}
