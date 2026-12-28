@@ -72,7 +72,7 @@ check('--chroot without --user: a usage error (a chroot does not hold root)', ar
 // ── TLS ─────────────────────────────────────────────────────────────────
 if (!function_exists('openssl_pkey_new')) { echo "  skip  no openssl extension: TLS\n"; uw_finish(); }
 $key = openssl_pkey_new(array('private_key_type' => OPENSSL_KEYTYPE_EC, 'curve_name' => 'prime256v1'));
-$crt = openssl_csr_sign(openssl_csr_new(array('commonName' => 'localhost'), $key), null, $key, 1, array('digest_alg' => 'sha256'));
+$crt = openssl_csr_sign(openssl_csr_new(array('commonName' => 'localhost'), $key, array('digest_alg' => 'sha256')), null, $key, 1, array('digest_alg' => 'sha256'));
 openssl_x509_export($crt, $pem); openssl_pkey_export($key, $kpem);
 file_put_contents("$d/t.crt", $pem); file_put_contents("$d/t.key", $kpem); chmod("$d/t.key", 0600);
 $tp = uw_free_port();

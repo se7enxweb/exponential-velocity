@@ -83,7 +83,9 @@ function rw_garbage($bytes)
 {
 	for ($made = 0; $made < $bytes; $made += 32768) {
 		$x = new stdClass; $y = new stdClass;
-		$x->other = $y; $y->other = $x; $x->payload = str_repeat('g', 32768);
+		$x->other = $y; $y->other = $x;
+		// Not a constant: with opcache on, a constant one is made once, in shared memory.
+		$x->payload = str_repeat(chr(97 + ($made >> 15) % 26), 32768);
 	}
 }
 

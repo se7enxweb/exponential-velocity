@@ -144,7 +144,7 @@ uw_stop($srv);
 // A TLS handshake that never finishes.
 if (function_exists('openssl_pkey_new')) {
 	$key = openssl_pkey_new(array('private_key_type' => OPENSSL_KEYTYPE_EC, 'curve_name' => 'prime256v1'));
-	$crt = openssl_csr_sign(openssl_csr_new(array('commonName' => 'localhost'), $key), null, $key, 1);
+	$crt = openssl_csr_sign(openssl_csr_new(array('commonName' => 'localhost'), $key, array('digest_alg' => 'sha256')), null, $key, 1, array('digest_alg' => 'sha256'));
 	openssl_x509_export($crt, $pem); openssl_pkey_export($key, $kpem);
 	file_put_contents("$d/c.crt", $pem); file_put_contents("$d/c.key", $kpem); chmod("$d/c.key", 0600);
 	$tp = uw_free_port();

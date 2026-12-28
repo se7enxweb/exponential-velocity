@@ -32,7 +32,7 @@ list($base, $root) = rh_setup('in-process-hang');
 file_put_contents($root . DS . 'index.php', '<?php echo "app ", getmypid() === (int) ($_GET["parent"] ?? 0) ? "IN PARENT" : "in worker", " ", parse_url($_SERVER["REQUEST_URI"] ?? "", PHP_URL_PATH);');
 
 $key = openssl_pkey_new(array('private_key_bits' => 2048, 'private_key_type' => OPENSSL_KEYTYPE_RSA));
-$crt = openssl_csr_sign(openssl_csr_new(array('commonName' => '127.0.0.1'), $key), null, $key, 2);
+$crt = openssl_csr_sign(openssl_csr_new(array('commonName' => '127.0.0.1'), $key, array('digest_alg' => 'sha256')), null, $key, 2, array('digest_alg' => 'sha256'));
 openssl_x509_export($crt, $crtPem); openssl_pkey_export($key, $keyPem);
 file_put_contents("$base/cert.pem", $crtPem); file_put_contents("$base/key.pem", $keyPem);
 
