@@ -84,7 +84,8 @@ panel's first password works only on the machine itself. An event sent by anothe
 includes rules that block a folder or ask for a password. The pages are corrected and show the settings to use instead
 ([docs/migrate-apache.md](docs/migrate-apache.md#the-three-common-cases)); the start now names the sites concerned.
 
-**On PHP 8.0, choose the panel's password again after the update** if it no longer works: it could be lost.
+**On PHP 8.0, choose the panel's password again after the update.** It could be lost when several settings were saved at
+once, and the first password then applied again.
 
 ### Added
 
