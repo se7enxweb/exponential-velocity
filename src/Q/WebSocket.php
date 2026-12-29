@@ -359,7 +359,7 @@ class Q_WebSocket
 		}
 
 		// Default: per-connection worker
-		if (self::eventHandler($event) === null) return;
+		if (self::eventHandler($event) === null or !self::isLetIn($socketKey, $event)) return;
 		self::sendToWorker($socketKey, $msg, $path);
 	}
 
@@ -578,6 +578,32 @@ class Q_WebSocket
 	}
 
 	/**
+	 * The handler that decides who may use a namespace, or null.
+	 * The one for new connections (_connect) is not for that.
+	 */
+	private static function gateOf($ns)
+	{
+		$name = $ns === '' ? 'connect' : "$ns/connect";
+		$map = self::eventMap();
+		if (in_array($name, array($map['_connect'] ?? null, $map['_disconnect'] ?? null), true)) return null;
+		return Q_WebServer::isAppEvent($name) ? $name : null;
+	}
+
+	/** Whether the client has been let into the namespaces the event is in, however it names them. */
+	private static function isLetIn($socketKey, $event)
+	{
+		$parts = explode('/', $event);
+		for ($i = 0; $i < count($parts); ++$i) {
+			$ns = implode('/', array_slice($parts, 0, $i));
+			if (!empty(self::$clients[$socketKey]['namespaces'][$ns]) or ($ns !== '' and !preg_match(self::EVENT_NAME, $ns))) continue;
+			if (self::gateOf($ns) === null) continue;
+			self::say($event, 'its connect.php has not let the client in');
+			return false;
+		}
+		return true;
+	}
+
+	/**
 	 * Parse a Socket.IO/Engine.IO message. Returns normalized internal
 	 * format or null if the message was handled internally (ping, connect).
 	 */
@@ -610,10 +636,12 @@ class Q_WebSocket
 		$ns = '';
 		if (isset($rest[0]) && $rest[0] === '/') {
 			$commaPos = strpos($rest, ',');
-			if ($commaPos !== false) {
-				$ns = substr($rest, 1, $commaPos - 1); // strip leading /
-				$rest = substr($rest, $commaPos + 1);
-			}
+			if ($commaPos === false) return null;
+			$ns = substr($rest, 1, $commaPos - 1); // strip leading /
+			$rest = substr($rest, $commaPos + 1);
+			// The path of a folder in handlers/, before anything is looked up.
+			if ($ns !== '' and (strlen($ns) > self::MAX_EVENT_NAME or !preg_match(self::EVENT_NAME, $ns)
+				or $ns[0] === '_' or strpos(strtolower("$ns/"), 'q/') === 0)) return null;
 		}
 
 		switch ($sioType) {
@@ -621,11 +649,12 @@ class Q_WebSocket
 				$sid = base_convert(mt_rand(1000000, 9999999) . microtime(true) * 1000, 10, 36);
 				$nsPrefix = $ns ? '/' . $ns . ',' : '';
 
-				// Try connect handler (optional — auto-accepts if no handler)
-				$connectEvent = $ns ? $ns . '/connect' : 'connect';
-				if (Q::canHandle($connectEvent)) {
-					// Return as event so it dispatches to the handler
-					return array('event' => $connectEvent, 'data' => array(),
+				// The connect handler decides, in the connection's process. Without one: accepted.
+				unset(self::$clients[$socketKey]['namespaces'][$ns]);
+				$connectEvent = self::gateOf($ns);
+				if ($connectEvent !== null) {
+					$data = json_decode($rest, true, self::MAX_DEPTH);
+					return array('event' => $connectEvent, 'data' => is_array($data) ? $data : array(),
 						'_own' => true, '_ns' => $ns, '_nsConnect' => true, '_nsSid' => $sid);
 				}
 
@@ -786,7 +815,15 @@ class Q_WebSocket
 				$event = $msg['event'] ?? '';
 				if ($event === '_disconnect') break;
 
-				$mapped = empty($msg['_nsConnect']) ? self::eventHandler($event) : $event;
+				if (!empty($msg['_nsConnect'])) {
+					// Until the handler has ended, nobody is let in.
+					$ok = Q::event($event, array('socket' => $socket, 'path' => $path, 'event' => $event, 'data' => $msg['data'])) !== false;
+					Q_Socket::_cmd(array('cmd' => 'namespace', 'socketId' => $socket->id, 'ns' => $msg['_ns'], 'sid' => $msg['_nsSid'], 'ok' => $ok));
+					Q_Socket::flush();
+					continue;
+				}
+
+				$mapped = self::eventHandler($event);
 				if ($mapped === null) continue;
 				Q_Socket::$_ack = isset($msg['ack']) ? $msg['ack'] : null;
 
@@ -1202,6 +1239,13 @@ class Q_WebSocket
 				break;
 			case 'rpc':
 				self::handleRpc($cmd);
+				break;
+			case 'namespace':
+				if (!isset(self::$clients[$cmd['socketId']])) break;
+				$to = $cmd['ns'] === '' ? '' : '/' . $cmd['ns'] . ',';
+				if ($cmd['ok']) self::$clients[$cmd['socketId']]['namespaces'][$cmd['ns']] = true;
+				self::sendRaw($cmd['socketId'], $cmd['ok'] ? '40' . $to . json_encode(array('sid' => $cmd['sid']))
+					: '44' . $to . '{"message":"Not allowed"}');
 				break;
 		}
 	}

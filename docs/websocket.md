@@ -278,7 +278,7 @@ chat.emit('message', {text: 'hello'});   // → handlers/chat/message.php
 admin.emit('auth', {token: '...'});      // → handlers/admin/auth.php
 ```
 
-Namespace connect/disconnect handlers are optional. If you define one, it runs as access control. If you don't, the namespace auto-accepts:
+A namespace connect handler is optional. If you define one, it runs as access control: until it has let the client in, no event of the namespace runs, whichever way the client names it. That includes clients without Socket.IO, which have no namespaces. If you don't, the namespace auto-accepts. The connect handler of the default namespace is `handlers/connect.php`; the one named in `_connect` is not an access control:
 
 ```php
 <?php

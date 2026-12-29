@@ -118,6 +118,9 @@ Read these before you upgrade. The first three concern servers that run scripts 
 - **In a room, `init`, `join`, `leave`, `tick`, `destroy` and `shutdown` come from the server only,** and so does every
   event whose name begins with `_`. Does your client send one of them inside a room? Give it another name, for example
   `enter`.
+- **A namespace's `connect.php` decides who may send its events,** as docs/websocket.md says. By returning `false` it
+  refuses; what the client sends with the connection is in `$data`. A client without Socket.IO has no namespaces: events
+  beside a `connect.php` do not run for it.
 - **An event's name is a text of at most 128 characters,** and a message has at most 64 levels.
 - **Handlers of WebSocket events and of a task started in the panel run as the worker user,** as scripts and scheduled
   tasks do, where the server is started as root.
