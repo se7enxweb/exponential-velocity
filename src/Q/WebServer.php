@@ -4051,10 +4051,6 @@ class Q_WebServer
 			$extra[] = 'X-Qbix-Forwarded-Write: 1';
 		}
 		if ($upstream !== null) {
-			if (!Q_WebServer_Body::load($parsed)) {
-				self::refuseBody($client, (int) $client);
-				return true;
-			}
 			Q_WebServer_Upstream::relay($client, $parsed, $upstream, $extra);
 			return true;
 		}
@@ -5437,10 +5433,6 @@ WORKER;
 	 */
 	private static function startPhpCgi($client, $parsed, $scriptPath, $cgiBinary)
 	{
-		if (!Q_WebServer_Body::load($parsed)) {
-			self::refuseBody($client, (int) $client);
-			return true;
-		}
 		$pair = $pid = false;
 		if (function_exists('pcntl_fork') and function_exists('posix_setpgid') and function_exists('posix_kill')) {
 			$pair = @stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, 0);
@@ -5681,8 +5673,9 @@ WORKER;
 		if (isset($parsed['headers']['content-type'])) {
 			$env['CONTENT_TYPE'] = $parsed['headers']['content-type'];
 		}
-		if ($body !== '' or isset($parsed['headers']['content-length'])) {
-			$env['CONTENT_LENGTH'] = (string) strlen($body);
+		$size = Q_WebServer_Body::sizeOf($parsed);
+		if ($size > 0 or isset($parsed['headers']['content-length'])) {
+			$env['CONTENT_LENGTH'] = (string) $size;
 		}
 		// Basic auth
 		$auth = $parsed['headers']['authorization'] ?? '';
@@ -5707,6 +5700,10 @@ WORKER;
 			1 => array('pipe', 'w'), // stdout (CGI response)
 			2 => array('pipe', 'w'), // stderr (errors)
 		);
+		// A large body is in a file already: read from there.
+		if (($input = Q_WebServer_Body::inputOf($parsed)) !== null) {
+			$descriptors[0] = $input;
+		}
 		// A pipe cannot be written without waiting on Windows: a file there.
 		if (DIRECTORY_SEPARATOR === '\\' and $body !== '' and ($file = tmpfile())) {
 			fwrite($file, $body);
@@ -6609,14 +6606,13 @@ WORKER;
 		$freshName = ($freshRoot !== '' and strncmp($freshFile, $freshRoot . '/', strlen($freshRoot) + 1) === 0)
 			? substr($freshFile, strlen($freshRoot)) : '/' . basename($freshFile);
 		if (class_exists('Q_WebServer_FreshProcess', false) and Q_WebServer_FreshProcess::wants($freshName)) {
-			if (!Q_WebServer_Body::load($parsed)) return array('status' => 413, 'body' => 'Payload Too Large',
-				'headers' => array('Content-Type' => 'text/plain; charset=utf-8'));
 			$freshHttps = Q_WebServer_Proxy::isHttps($parsed, self::connectionIsTls($parsed));
 			$freshPort = preg_match('/:(\d+)$/', (string) ($parsed['headers']['host'] ?? ''), $freshM)
 				? $freshM[1] : ($freshHttps ? '443' : '80');
 			$fresh = Q_WebServer_FreshProcess::run(array(
 				'method' => $parsed['method'], 'uri' => $parsed['uri'], 'query' => $parsed['query'] ?? '',
 				'headers' => $parsed['headers'] ?? array(), 'body' => (string) ($parsed['body'] ?? ''),
+				'bodyStream' => Q_WebServer_Body::streamOf($parsed),
 				'scriptFilename' => $scriptPath, 'scriptName' => $freshName,
 				'pathInfo' => isset($parsed['_pathInfo']) ? (string) $parsed['_pathInfo'] : '',
 				'documentRoot' => $freshRoot,
@@ -6773,7 +6769,8 @@ WORKER;
 		} elseif (strpos($ct, 'multipart/form-data') !== false) {
 			$origCt = $parsed['headers']['content-type'] ?? $_SERVER['CONTENT_TYPE'] ?? '';
 			if ($stream) {
-				Q_WebServer_Multipart::parse($stream, $origCt, $_POST, $_FILES);
+				if (!Q_WebServer_Multipart::parse($stream, $origCt, $_POST, $_FILES)) return array('status' => 413,
+					'body' => 'Payload Too Large', 'headers' => array('Content-Type' => 'text/plain; charset=utf-8'));
 			} elseif ($compatEnabled) {
 				Q_WebServer_Compat::parseMultipart($rawBody, $origCt);
 			} else {

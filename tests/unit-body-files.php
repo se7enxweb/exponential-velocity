@@ -31,17 +31,22 @@ mkdir($dir);
 // What must stay: another name, a file, a directory of a server that runs.
 mkdir($dir . DS . 'qbix-bodies-1-mine');
 file_put_contents($dir . DS . 'keep.txt', 'x');
-mkdir($live = $dir . DS . 'qbix-bodies-' . getmypid() . '-0123456789ab');
+$stat = (string) @file_get_contents('/proc/self/stat');
+$start = $stat ? explode(' ', substr($stat, strrpos($stat, ')') + 2))[19] : 0;
+mkdir($live = $dir . DS . 'qbix-bodies-' . getmypid() . "-$start-0123456789ab");
 file_put_contents($live . DS . str_repeat('a', 32), 'x');
 // What must go: of a process that is not there.
 $gone = proc_open(array(PHP_BINARY, '-r', 'exit(0);'), array(), $np);
 $pid = proc_get_status($gone)['pid'];
 proc_close($gone);
-mkdir($dead = $dir . DS . 'qbix-bodies-' . $pid . '-0123456789ab');
+mkdir($dead = $dir . DS . 'qbix-bodies-' . $pid . '-5-0123456789ab');
 file_put_contents($dead . DS . str_repeat('b', 32), 'x');
 // And one with a file no server of ours named: the file is not touched.
-mkdir($odd = $dir . DS . 'qbix-bodies-' . $pid . '-ba9876543210');
+mkdir($odd = $dir . DS . 'qbix-bodies-' . $pid . '-5-ba9876543210');
 file_put_contents($odd . DS . 'notes.txt', 'x');
+// Of one that is gone too, whose number a process that runs has now.
+mkdir($reused = $dir . DS . 'qbix-bodies-' . getmypid() . '-5-0123456789ab');
+file_put_contents($reused . DS . str_repeat('c', 32), 'x');
 
 file_put_contents($root . DS . 'index.php', '<?php
 $h = hash_init("md5"); $n = 0; $f = fopen("php://input", "r");
@@ -116,6 +121,44 @@ function peak()
 // ── E ───────────────────────────────────────────────────────────
 check('E. the directory of a server that is gone is removed', is_dir($dead), false);
 check('E. the one of a process that runs is not', is_dir($live), true);
+if ($start) check('E. a number used again does not keep one', is_dir($reused), false);
+
+// ── F ─ a field of a form, unlike a file, is held by the worker: only as
+// much as its memory_limit leaves room for.
+file_put_contents($root . DS . 'field.php', '<?php
+echo getmypid(), " ", strlen($_POST["v"] ?? ""), " ", md5($_POST["v"] ?? ""), " ", count($_FILES);');
+$temp = function () { return count(glob(sys_get_temp_dir() . DS . 'qbix_upload_*')); };
+$tempBefore = $temp();
+$form = function ($n) {
+	$v = str_repeat('0123456789abcdef', $n * 65536);
+	return array("--B\r\nContent-Disposition: form-data; name=\"f\"; filename=\"a.bin\"\r\n\r\nxyz\r\n--B\r\nContent-Disposition: form-data; name=\"v\"\r\n\r\n$v\r\n--B--\r\n", md5($v));
+};
+$pids = function () use ($port) {
+	$p = array();
+	for ($i = 0; $i < 30; ++$i) $p[explode(' ', send($port, '/field.php', '')[1])[0]] = 1;
+	ksort($p);
+	return array_keys($p);
+};
+$workers = $pids();
+foreach (array('multipart/form-data; boundary=B' => 0, 'application/x-www-form-urlencoded' => 1) as $type => $plain) {
+	list($b, $sum) = $form(10);
+	if ($plain) $b = 'v=' . str_repeat('0123456789abcdef', 10 * 65536);
+	$r = send($port, '/field.php', $b, array("Content-Type: $type"));
+	check("F. $type: a field of 10 MB arrives", array($r[0], preg_replace('/^\d+ /', '', $r[1])), array(200, 10 * $MB . " $sum " . ($plain ? 0 : 1)));
+	list($b) = $form(100);
+	if ($plain) $b = 'v=' . str_repeat('0123456789abcdef', 100 * 65536);
+	$r = send($port, '/field.php', $b, array("Content-Type: $type"));
+	check("F. $type: one of 100 MB is answered 413", $r[0], 413);
+	unset($b);
+}
+$b = '';
+for ($i = 0; $i < 400000; ++$i) $b .= "--B\r\nContent-Disposition: form-data; name=\"n$i\"\r\n\r\n\r\n";
+$r = send($port, '/field.php', $b . "--B--\r\n", array('Content-Type: multipart/form-data; boundary=B'));
+check('F. so is a very large number of empty ones', $r[0], 413);
+unset($b);
+check('F. the workers are the same ones', array_diff($pids(), $workers), array());
+check('F. no temporary file is left', $temp(), $tempBefore);
+check('F. nor one of a body', noFiles(), 0);
 check('E. nor are other names, or files not named by a server',
 	array(is_file($dir . DS . 'keep.txt'), is_dir($dir . DS . 'qbix-bodies-1-mine'), is_file($odd . DS . 'notes.txt')),
 	array(true, true, true));

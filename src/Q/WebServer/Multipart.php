@@ -32,16 +32,19 @@ class Q_WebServer_Multipart
 	 * @param {string} $contentType the request's Content-Type
 	 * @param {array} &$post
 	 * @param {array} &$files
+	 * @return {boolean} false when its fields are more than this process can hold; nothing is set then
 	 */
 	static function parse($in, $contentType, &$post, &$files)
 	{
-		if (!preg_match('/boundary=(?:"([^"]+)"|([^\s;]+))/i', $contentType, $bm)) return;
+		if (!preg_match('/boundary=(?:"([^"]+)"|([^\s;]+))/i', $contentType, $bm)) return true;
 		if (!class_exists('Q_WebServer_FormData', false)) require_once __DIR__ . '/FormData.php';
 		$delimiter = "\r\n--" . ($bm[1] ?: $bm[2]);
 		$r = new self($in);
 		$postFields = $fileFields = array();
 		$fileCount = 0;
 		$skipFiles = false;
+		$held = 0;       // bytes of fields in memory; a file never is
+		$made = array();
 
 		$more = $r->until($delimiter, null);
 		while ($more) {
@@ -66,7 +69,21 @@ class Q_WebServer_Multipart
 			}
 			if ($filename === null) {
 				$value = '';
-				$more = $r->until($delimiter, function ($bytes) use (&$value) { $value .= $bytes; });
+				$full = false;
+				$held += 512;   // what a field takes beside its text
+				$more = $r->until($delimiter, function ($bytes) use (&$value, &$held, &$full) {
+					if ($full or ($full = !Q_WebServer_Body::fits($held + strlen($bytes), $held))) return false;
+					$held += strlen($bytes);
+					$value .= $bytes;
+				});
+				if ($full or !Q_WebServer_Body::fits($held, $held)) {
+					foreach ($made as $tmp) {
+						@unlink($tmp);
+						if (class_exists('Q_WebServer_Compat', false)) unset(Q_WebServer_Compat::$uploadedFiles[$tmp]);
+					}
+					Q_WebServer::$uploadTempFiles = array_values(array_diff(Q_WebServer::$uploadTempFiles, $made));
+					return false;
+				}
 				$postFields[] = array($name, $value);
 				continue;
 			}
@@ -97,7 +114,7 @@ class Q_WebServer_Multipart
 			if ($out and !@fclose($out) and $error === UPLOAD_ERR_OK) $error = UPLOAD_ERR_CANT_WRITE;
 			if (!$more and $error === UPLOAD_ERR_OK) $error = UPLOAD_ERR_PARTIAL;
 			if ($error === UPLOAD_ERR_OK) {
-				Q_WebServer::$uploadTempFiles[] = $tmp;
+				Q_WebServer::$uploadTempFiles[] = $made[] = $tmp;
 				// is_uploaded_file() and move_uploaded_file() answer from this list.
 				if (class_exists('Q_WebServer_Compat', false)) Q_WebServer_Compat::$uploadedFiles[$tmp] = true;
 			} else {
@@ -114,6 +131,7 @@ class Q_WebServer_Multipart
 		$builtFiles = Q_WebServer_FormData::files($fileFields);
 		$post = $post ? array_replace_recursive($post, $builtPost) : $builtPost;
 		$files = $files ? array_replace_recursive($files, $builtFiles) : $builtFiles;
+		return true;
 	}
 
 	/** name="..." or name='...' of a Content-Disposition; null without one. */
@@ -145,7 +163,7 @@ class Q_WebServer_Multipart
 	/**
 	 * Take everything up to $mark, and the mark itself.
 	 * @param {string} $mark
-	 * @param {callable|null} $to given each piece; null: it is dropped
+	 * @param {callable|null} $to given each piece, false from it: stop; null: it is dropped
 	 * @param {integer} [$most] give up past so many bytes
 	 * @return {boolean} false when the body ended first
 	 */
@@ -159,7 +177,7 @@ class Q_WebServer_Multipart
 			if ($n) {
 				$taken += $n;
 				if ($taken > $most) return false;
-				if ($to) $to($n === strlen($this->buf) ? $this->buf : substr($this->buf, 0, $n));
+				if ($to and $to($n === strlen($this->buf) ? $this->buf : substr($this->buf, 0, $n)) === false) return false;
 			}
 			$this->buf = (string) substr($this->buf, $n + ($at !== false ? $keep + 1 : 0));
 			if ($at !== false) return true;

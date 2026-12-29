@@ -62,6 +62,8 @@ class Q_WebServer_Body
 	protected static $home = null;
 	/** The disk's free bytes: array(free, $diskInUse then, when) */
 	protected static $free = null;
+	/** Whether PHP's temporary files are on the same disk; null: not asked yet. */
+	protected static $twice = null;
 	/** Every open file of a body, by object id: see closeAll(). */
 	protected static $handles = array();
 
@@ -156,7 +158,32 @@ class Q_WebServer_Body
 			self::$free = array($free === false ? INF : $free, self::$diskInUse, microtime(true));
 		}
 		$left = self::$free[0] - max(0, self::$diskInUse - self::$free[1]);
+		// An uploaded file is written a second time, by the worker, for
+		// $_FILES. On the same disk that needs its room as well.
+		if (self::$twice === null) {
+			$one = @stat($home);
+			$other = @stat(sys_get_temp_dir());
+			self::$twice = (!$one or !$other or $one['dev'] === $other['dev']);
+		}
+		if (self::$twice) $left -= self::$diskInUse + $more;
 		return $left - $more >= self::limit('keepFree');
+	}
+
+	/**
+	 * Whether this process can take $bytes of a request into its memory and
+	 * work with them: they are there up to three times while a form is put
+	 * together. Without a memory_limit, body.totalMemory is the bound.
+	 * @method fits
+	 * @static
+	 * @param {integer} $bytes
+	 * @param {integer} [$held] how many of them it has already
+	 * @return {boolean}
+	 */
+	static function fits($bytes, $held = 0)
+	{
+		$limit = self::bytes(ini_get('memory_limit'));
+		if ($limit <= 0) return $bytes <= self::limit('totalMemory');
+		return memory_get_usage() - $held + 3 * $bytes <= $limit;
 	}
 
 	/** Where the server's directories for bodies are made. */
@@ -182,7 +209,8 @@ class Q_WebServer_Body
 			self::$home = false;
 			$mode = (function_exists('posix_geteuid') and posix_geteuid() === 0) ? 0711 : 0700;
 			for ($i = 0; $i < 3; ++$i) {
-				$dir = self::base() . DIRECTORY_SEPARATOR . 'qbix-bodies-' . getmypid() . '-' . bin2hex(random_bytes(6));
+				$dir = self::base() . DIRECTORY_SEPARATOR . 'qbix-bodies-' . getmypid() . '-'
+					. self::startOf(getmypid()) . '-' . bin2hex(random_bytes(6));
 				if (!@mkdir($dir, $mode)) continue;
 				@chmod($dir, $mode);
 				self::$home = array($dir, getmypid());
@@ -227,7 +255,7 @@ class Q_WebServer_Body
 		$n = 0;
 		$me = function_exists('posix_geteuid') ? posix_geteuid() : null;
 		foreach ((array) @scandir(self::base()) as $name) {
-			if (!preg_match('/^qbix-bodies-(\d+)-[0-9a-f]{12}$/', (string) $name, $m)) continue;
+			if (!preg_match('/^qbix-bodies-(\d+)-(\d+)-[0-9a-f]{12}$/', (string) $name, $m)) continue;
 			$dir = self::base() . DIRECTORY_SEPARATOR . $name;
 			if (is_link($dir) or !is_dir($dir)) continue;
 			if ($me !== null and @fileowner($dir) !== $me) continue;
@@ -235,14 +263,25 @@ class Q_WebServer_Body
 			// This process's own number, on a directory it did not make: a
 			// server of the same number was here before (in a container it
 			// always has the same one).
-			if ($pid === getmypid() ? (self::$home and self::$home[0] === $dir) : self::alive($pid)) continue;
+			if ($pid === getmypid() ? (self::$home and self::$home[0] === $dir) : self::alive($pid, (int) $m[2])) continue;
 			if (self::removeDir($dir)) ++$n;
 		}
 		return $n;
 	}
 
-	protected static function alive($pid)
+	/** When a process started, in the kernel's ticks since boot; 0 where that cannot be read. */
+	protected static function startOf($pid)
 	{
+		$s = @file_get_contents("/proc/$pid/stat");
+		// The name, in brackets, may hold spaces: count from its end.
+		return $s ? (int) (explode(' ', substr($s, strrpos($s, ')') + 2))[19] ?? 0) : 0;
+	}
+
+	/** Whether the process that made a directory still runs. A number is given again: its start tells the two apart. */
+	protected static function alive($pid, $start)
+	{
+		$now = self::startOf($pid);
+		if ($start and $now and $start !== $now) return false;
 		if (!function_exists('posix_kill')) return true;   // cannot tell: leave it
 		return posix_kill($pid, 0) or posix_get_last_error() === 1;   // EPERM: another user's
 	}
@@ -358,6 +397,28 @@ class Q_WebServer_Body
 	{
 		$b = $parsed['_body'] ?? null;
 		return $b instanceof self ? $b->stream() : null;
+	}
+
+	/**
+	 * The body of a parsed request as standard input for a program: what
+	 * proc_open() takes for descriptor 0 when it is in a file, else null.
+	 * A handle of its own, so the program reads from the beginning whatever
+	 * else has read from it; opened here, because proc_open() given a name
+	 * loses the file again where a "file" wrapper written in PHP is in use.
+	 * @method inputOf
+	 * @static
+	 */
+	static function inputOf($parsed)
+	{
+		$b = $parsed['_body'] ?? null;
+		return ($b instanceof self and $b->inFile()) ? (@fopen($b->path, 'rb') ?: null) : null;
+	}
+
+	/** Its length, wherever it is. */
+	static function sizeOf($parsed)
+	{
+		$b = $parsed['_body'] ?? null;
+		return ($b instanceof self and $b->inFile()) ? $b->size : strlen((string) ($parsed['body'] ?? ''));
 	}
 
 	/**

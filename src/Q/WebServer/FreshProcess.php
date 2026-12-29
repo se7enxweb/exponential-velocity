@@ -241,7 +241,9 @@ class Q_WebServer_FreshProcess
 		if (isset($headers['content-type'])) $env['CONTENT_TYPE'] = (string) $headers['content-type'];
 		// The body as it is now: a chunked request has no Content-Length, and
 		// the server has decoded it already.
-		if ($body !== '' or isset($headers['content-length'])) $env['CONTENT_LENGTH'] = (string) strlen($body);
+		$size = strlen($body);
+		if (!empty($req['bodyStream'])) $size = (int) (fstat($req['bodyStream'])['size'] ?? 0);
+		if ($size > 0 or isset($headers['content-length'])) $env['CONTENT_LENGTH'] = (string) $size;
 		$auth = (string) ($headers['authorization'] ?? '');
 		if (stripos($auth, 'Basic ') === 0) {
 			$decoded = base64_decode(substr($auth, 6), true);
@@ -265,7 +267,7 @@ class Q_WebServer_FreshProcess
 	 * no php-cgi to run it with (the caller runs it as before).
 	 * @method run
 	 * @static
-	 * @param {array} $req
+	 * @param {array} $req as a worker is sent it; 'bodyStream' is the body when it is in a file
 	 * @return {array|null}
 	 */
 	static function run(array $req)
@@ -286,7 +288,11 @@ class Q_WebServer_FreshProcess
 		$cwd = dirname((string) $req['scriptFilename']);
 		if (!is_dir($cwd)) $cwd = null;
 		$pipes = array();
-		$proc = @proc_open($cmd, array(0 => array('pipe', 'r'), 1 => array('pipe', 'w'), 2 => array('pipe', 'w')),
+		// A large body is in a file (Q_WebServer_Body), which becomes the
+		// script's standard input as it is.
+		$file = $req['bodyStream'] ?? null;
+		if ($file) rewind($file);
+		$proc = @proc_open($cmd, array(0 => $file ?: array('pipe', 'r'), 1 => array('pipe', 'w'), 2 => array('pipe', 'w')),
 			$pipes, $cwd, $env);
 		if (!is_resource($proc)) {
 			error_log('Q.webserver.freshProcess: could not start ' . $binary);
@@ -296,8 +302,8 @@ class Q_WebServer_FreshProcess
 		$out = '';
 		$err = '';
 		foreach ($pipes as $p) stream_set_blocking($p, false);
-		$in = $pipes[0];
-		if ($body === '') { fclose($in); $in = null; }
+		$in = $pipes[0] ?? null;
+		if ($in and $body === '') { fclose($in); $in = null; }
 		$written = 0;
 		$deadline = microtime(true) + $timeout;
 		$open = array(1 => $pipes[1], 2 => $pipes[2]);

@@ -1672,7 +1672,7 @@ class Q_WebServer_Pool
 		}
 		if (class_exists('Q_WebServer_FreshProcess', false)
 			and Q_WebServer_FreshProcess::wants($req['scriptName'] ?? '')) {
-			$fresh = Q_WebServer_FreshProcess::run($req);
+			$fresh = Q_WebServer_FreshProcess::run($req + array('bodyStream' => Q_WebServer_Body::$input));
 			if ($fresh !== null) {
 				self::$responseStreamed = false;
 				return array('status' => $fresh['status'], 'body' => $fresh['body'],
@@ -1824,13 +1824,17 @@ class Q_WebServer_Pool
 		$raw = $req['body'] ?? '';
 		$inFile = Q_WebServer_Body::$input;
 		if ($inFile and (strpos($ct, 'application/x-www-form-urlencoded') !== false or strpos($ct, 'application/json') !== false)) {
+			// Taken apart as a whole, so needed as a whole.
+			if (!Q_WebServer_Body::fits(fstat($inFile)['size'])) return array('status' => 413, 'body' => 'Payload Too Large',
+				'headers' => array('Content-Type' => 'text/plain; charset=utf-8'), 'recycle' => '', 'streamed' => false);
 			rewind($inFile);
 			$raw = (string) stream_get_contents($inFile);
 			Q_WebServer_Body::setInput($inFile = null);
 		}
 		if ($inFile and strpos($ct, 'multipart/form-data') !== false) {
 			rewind($inFile);
-			\Q_WebServer_Multipart::parse($inFile, $origCt, $_POST, $_FILES);
+			if (!\Q_WebServer_Multipart::parse($inFile, $origCt, $_POST, $_FILES)) return array('status' => 413, 'body' => 'Payload Too Large',
+				'headers' => array('Content-Type' => 'text/plain; charset=utf-8'), 'recycle' => '', 'streamed' => false);
 		} elseif (strpos($ct, 'application/x-www-form-urlencoded') !== false) {
 			parse_str($raw, $_POST);
 		} elseif (strpos($ct, 'application/json') !== false) {

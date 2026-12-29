@@ -151,8 +151,9 @@ class Q_WebServer_Upstream
 		$out .= 'X-Forwarded-Proto: ' . $proto . "\r\n";
 		$out .= 'X-Forwarded-Host: ' . ($parsed['headers']['host'] ?? '') . "\r\n";
 		$body = (string) ($parsed['body'] ?? '');
-		if ($body !== '' or in_array($parsed['method'], array('POST', 'PUT', 'PATCH'), true)) {
-			$out .= 'Content-Length: ' . strlen($body) . "\r\n";
+		$size = Q_WebServer_Body::sizeOf($parsed);
+		if ($size > 0 or in_array($parsed['method'], array('POST', 'PUT', 'PATCH'), true)) {
+			$out .= "Content-Length: $size\r\n";
 		}
 		foreach ($extra as $line) $out .= $line . "\r\n";
 		$out .= "Connection: close\r\n\r\n";
@@ -198,6 +199,9 @@ class Q_WebServer_Upstream
 			'client' => $client, 'up' => $up, 'toUp' => self::requestText($parsed, (string) $direct, $proto, $extra),
 			'toClient' => '', 'upDone' => false, 'started' => microtime(true), 'got' => false,
 			'w' => array(),
+			// A large body follows from its file, a piece at a time; the object
+			// keeps the file until the relay is over.
+			'file' => Q_WebServer_Body::streamOf($parsed), '_body' => $parsed['_body'] ?? null, 'sent' => 0,
 		);
 		self::$relays[$key] = $r;
 		self::$relays[$key]['w']['upW'] = Q_Evented::onWritable($up, function () use ($key) { self::pump($key); });
@@ -241,12 +245,32 @@ class Q_WebServer_Upstream
 	{
 		if (!isset(self::$relays[$key])) return;
 		$r =& self::$relays[$key];
-		if ($r['toUp'] !== '') {
-			$n = @fwrite($r['up'], $r['toUp']);
-			if ($n === false) { self::finish($key); return; }
-			$r['toUp'] = (string) substr($r['toUp'], $n);
+		// Pieces of 256 KB: what fwrite() leaves is copied each time.
+		if ($r['toUp'] !== '' or !empty($r['file'])) {
+			if (strlen($r['toUp']) < 262144 and !empty($r['file'])) {
+				$more = (string) fread($r['file'], 262144);
+				$r['toUp'] .= $more;
+				if ($more === '') $r['file'] = null;
+			}
+			$at = $r['sent'] ?? 0;
+			$n = @fwrite($r['up'], $at || strlen($r['toUp']) > 262144 ? substr($r['toUp'], $at, 262144) : $r['toUp']);
+			if ($n === false) {
+				// It answers without reading the rest, and may have closed its
+				// side for that: what it said is passed on.
+				$r['toUp'] = '';
+				$r['file'] = null;
+				$r['sent'] = 0;
+			} elseif (!empty($r['file'])) {
+				$r['toUp'] = (string) substr($r['toUp'], $n);
+			} elseif ($at + $n >= strlen($r['toUp'])) {
+				$r['toUp'] = '';
+				$r['sent'] = 0;
+				$r['_body'] = null;   // sent whole: its file and its share are free
+			} else {
+				$r['sent'] = $at + $n;
+			}
 		}
-		if ($r['toUp'] === '' and isset($r['w']['upW'])) {
+		if ($r['toUp'] === '' and empty($r['file']) and isset($r['w']['upW'])) {
 			Q_Evented::cancel($r['w']['upW']);
 			unset($r['w']['upW']);
 		}
