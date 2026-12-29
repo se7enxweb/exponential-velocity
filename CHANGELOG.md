@@ -94,6 +94,8 @@ edited down to what a reader actually needs.
 
 - **A line of a password file with a further colon after the hash** (`name:hash:` or `name:hash:comment`) signs its user
   in, as it does in Apache. The rest of the line was taken as part of the hash, so the right password was refused.
+- **`/local/logs/`,** where the server writes its own access and error logs, answers 403 like the other internal folders,
+  also for a site folder inside another one.
 - **Over HTTP/2, a script matched by `Q.webserver.cgi.patterns` runs through php-cgi,** as over HTTP/1.1. It ran in a
   worker before.
 - **A reused worker puts PHP's settings back after each request:** the level of errors, the time zone, the locale, the

@@ -6779,10 +6779,16 @@ WORKER;
 		// under it are covered instead by 'log' no longer being a served
 		// extension.
 		$blocked = array('/config/', '/classes/', '/handlers/', '/scripts/',
-			'/settings/');
+			'/settings/',
+			// The server's own access and error logs (Metrics.php), zipped once a day: zip is a served extension. Only
+			// this folder, /local/ itself is a public folder in some applications.
+			'/local/logs/');
 		foreach ($blocked as $prefix) {
 			if (strpos($urlPath, $prefix) === 0) return true;
 		}
+
+		// The same logs in a site folder that lies inside this one
+		if (preg_match('#/local/logs/(access|error)\.log#i', $urlPath)) return true;
 
 		// Files that describe the installation rather than serve it. json has
 		// to stay a served extension -- manifests and APIs use it -- so these
