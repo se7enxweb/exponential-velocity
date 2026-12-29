@@ -160,7 +160,6 @@ class Q_Scheduler
 		if ($pid > 0) {
 			// PARENT — track for timeout enforcement
 			Q_WebServer::$workerPids[$pid] = microtime(true);
-			pcntl_waitpid($pid, $st, WNOHANG);
 		}
 	}
 }

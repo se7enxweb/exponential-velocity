@@ -1167,7 +1167,8 @@ class Q_WebServer_Compat
 	/**
 	 * Whether a file is part of the server. Every exit there means the process
 	 * -- a child that has done its work, a refused start -- and never a
-	 * request, so it stays an exit. tests/unit-own-exits.php keeps the list.
+	 * request, so it stays an exit. tests/unit-forked-processes.php
+	 * keeps the list, and fails when there is a new one.
 	 * @method isOwnFile
 	 * @static
 	 * @param {string} $path

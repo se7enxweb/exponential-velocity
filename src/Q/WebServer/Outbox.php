@@ -23,7 +23,7 @@ class Q_WebServer_Outbox
 	const PIECE = 262144;
 
 	/** How many of them one client may have before the others get their turn. */
-	const PIECES = 2;
+	const PIECES = 1;
 
 	/** The same for a client whose answer waits in a file, once memory is short. TLS needs 16 KB. */
 	const SMALL_PIECE = 32768;

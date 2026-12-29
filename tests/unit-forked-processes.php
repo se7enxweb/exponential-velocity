@@ -77,6 +77,15 @@ check('done, quietly: ends', $ends(function () {}, true), array(true, false));
 check('an exit() that throws: ends', $ends(function () { Q_WebServer_Compat::_exit(0); }), array(true, false));
 check('an exception: ends, and not well', $ends(function () { throw new Exception('x'); }), array(false, false));
 check('an exception, quietly', $ends(function () { throw new Error('x'); }, true), array(false, false));
+require_once "$src/Q/WebServer.php";
+$noted = function ($signal) {
+	$pid = pcntl_fork();
+	if ($pid === 0) { pcntl_signal($signal, SIG_DFL); posix_kill(getmypid(), $signal); sleep(5); }
+	pcntl_waitpid($pid, $status);
+	Q_WebServer::noteReaped($pid, $status);
+	return Q_WebServer::reapedExit($pid);
+};
+check('the exit code of a process that ended well, and of one that was killed', array($noted(SIGUSR2), $noted(SIGTERM)), array(0, 143));
 check('a status', $ends(function () { return 3; }), array(false, false));
 
 list($base, $root) = rh_setup('forked-processes');
@@ -170,6 +179,24 @@ $port = $start('line', array('maxProcesses' => 1, 'maxWaiting' => 2));
 $t = microtime(true);
 $c = $count(rh_many($port, $ask(6, '/none?ms=400'), 6, 20));
 check('no more wait than maxWaiting', array($c, microtime(true) - $t < 5), array(array(200 => 3, 503 => 3), true));
+
+// Who leaves while waiting: no process for them, and the next one at once.
+$put('aside/page/get.php', 'function aside_page_get($p) { file_put_contents("' . $base . '/ran", $_GET["who"] ?? "-", FILE_APPEND);
+	usleep((int) ($_GET["ms"] ?? 0) * 1000); echo empty($_GET["big"]) ? "page" : str_repeat("0123456789", 300000); }');
+$port = $start('left', array('maxProcesses' => 1));
+@unlink("$base/ran");
+$in = array();
+foreach (array('a' => 1000, 'b' => 3000, 'c' => 3000, 'd' => 3000, 'e' => 0) as $who => $ms) {
+	$in[$who] = stream_socket_client("tcp://127.0.0.1:$port");
+	fwrite($in[$who], "GET /none?who=$who&ms=$ms HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+	usleep(50000);
+}
+$t = microtime(true);
+foreach (array('b', 'c', 'd') as $who) fclose($in[$who]);
+stream_set_timeout($in['e'], 10);
+$last = (string) stream_get_contents($in['e']);
+check('three leave the line: the one behind them is next', array(substr($last, -4), microtime(true) - $t < 2.5), array('page', true));
+check('...and no process ran for the three', file_get_contents("$base/ran"), 'ae');
 
 $port = $start('none', array('maxProcesses' => 0, 'maxWaiting' => 0));
 check('maxProcesses 0: no limit', $count(rh_many($port, $ask(70, '/none?ms=300'), 70, 20)), array(200 => 70));

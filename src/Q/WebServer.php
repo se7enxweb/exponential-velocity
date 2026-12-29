@@ -8961,8 +8961,8 @@ WORKER;
 	static function noteReaped($pid, $status)
 	{
 		if (!function_exists('pcntl_wifexited')) return;
-		$code = pcntl_wifexited($status) ? pcntl_wexitstatus($status)
-			: (pcntl_wifsignaled($status) ? 128 + pcntl_wtermsig($status) : 1);
+		$code = Q_WebServer_Fork::endedWell($status) ? 0 : (pcntl_wifexited($status) ? pcntl_wexitstatus($status)
+			: (pcntl_wifsignaled($status) ? 128 + pcntl_wtermsig($status) : 1));
 		self::$reaped[(int) $pid] = (int) $code;
 		// Bounded: an owner that never asks must not grow this for ever.
 		if (count(self::$reaped) > 512) self::$reaped = array_slice(self::$reaped, -256, null, true);

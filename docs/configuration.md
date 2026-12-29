@@ -90,7 +90,7 @@ Create `config/server.json` next to your `web/` directory, or pass `--config=pat
 | `webserver.cgi.binary` | auto | Path to php-cgi binary (auto-detected if not set) |
 | `webserver.cgi.timeout` | `30` | Seconds such a script may run. Then the visitor is answered 504, and the script and the programs it started get SIGTERM and, a second later, SIGKILL. `0` for no limit |
 | `webserver.cgi.processes` | `16` | How many such scripts run at once; further requests wait their turn (`maxWaiting`, `waitTimeout`) |
-| `webserver.maxProcesses` | `64` | How many processes forked for one request each (the pages of handlers: `Q.routes`, `fallback.handler`) may run at once. `0`: no limit. php-cgi has its own, `cgi.processes` |
+| `webserver.maxProcesses` | `64` | How many processes forked for one request each (the pages of handlers: `Q.routes`, `fallback.handler`) may run at once. `0`: no limit. A page that streams keeps its place until it ends, at the latest at `requestTimeout`: 64 open streams make every other handler page wait. With many streams raise this number, or stream from a script, which runs in the pool (`streamShare`). php-cgi has its own, `cgi.processes` |
 | `webserver.maxWaiting` | `512` | How many requests may wait for one of these processes to end. A waiting request holds no process. More are answered 503 with `Retry-After` |
 | `webserver.waitTimeout` | `10` | Seconds such a request waits at most; then 503 with `Retry-After` |
 | `webserver.scripts` | (all) | Scripts that run when asked for by name, relative to the root (`["/index.php"]`). Any other `.php` goes to the front controller. See [Only the entry points run](#only-the-entry-points-run) |
