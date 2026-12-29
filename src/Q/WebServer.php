@@ -1604,6 +1604,15 @@ class Q_WebServer
 				return $hit;
 			}
 
+			// A script that runs through php-cgi over HTTP/1.1 does so here too.
+			$named = self::namedScriptPath($parsed, $scriptPath);
+			if (($cgiBinary = self::phpCgiFor($parsed, $named)) !== null) {
+				self::startPhpCgi($conn->socket, $parsed, $named, $cgiBinary, function ($resp) use ($key, $stream) {
+					if (isset(self::$http2[$key])) self::$http2[$key]->respond($stream, $resp);
+				});
+				return null;
+			}
+
 			$hostPool->dispatch($conn->socket, $parsed, $scriptPath,
 				function ($resp) use ($key, $stream, $parsed) {
 					// A streaming response arrives in parts: its head, its
@@ -5029,38 +5038,8 @@ class Q_WebServer
 		// Scripts matching Q.webserver.cgi.patterns run via php-cgi subprocess
 		// where native header(), setcookie(), headers_list() all work.
 		// Use for legacy/third-party code (WordPress, etc.) that calls header() directly.
-		static $cgiPatterns = null;
-		static $cgiBinary = null;
-		if ($cgiPatterns === null) {
-			// Opt-in everywhere, as docs/configuration.md says ([]). Without
-			// pcntl the default used to be ["*"], meant as "every script
-			// through php-cgi"; as a regex "*" is invalid, so it never matched,
-			// and the portable pool is what isolates requests there now.
-			$cgiPatterns = Q_Config::get('Q', 'webserver', 'cgi', 'patterns', array());
-			if (!is_array($cgiPatterns)) $cgiPatterns = array($cgiPatterns);
-			$cgiBinary = Q_Config::get('Q', 'webserver', 'cgi', 'binary', null);
-			if (!$cgiBinary) {
-				// Auto-detect php-cgi
-				foreach (array('php-cgi', 'php-cgi8.3', 'php-cgi8.2', 'php-cgi8.1') as $bin) {
-					$whichCmd = PHP_OS_FAMILY === 'Windows' ? 'where' : 'which';
-					$nullDev = PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null';
-					$path = trim(shell_exec("$whichCmd $bin 2>$nullDev") ?? '');
-					if ($path) {
-						$path = explode("\n", $path)[0]; // Windows 'where' may return multiple lines
-						if (is_file($path)) { $cgiBinary = trim($path); break; }
-					}
-				}
-			}
-		}
-		// Never for a host in a pool of its own user: php-cgi would run as the server's user.
-		if (!empty($cgiPatterns) && $cgiBinary
-			&& !isset(self::$poolHosts[Q_WebServer_HostRules::hostName($parsed['headers']['host'] ?? '')])) {
-			$relPath = '/' . ltrim(str_replace(DS, '/', substr($scriptPath, strlen(self::$rootDir))), '/');
-			foreach ($cgiPatterns as $pattern) {
-				if (self::cgiPatternMatches($pattern, $relPath)) {
-					return self::startPhpCgi($client, $parsed, $scriptPath, $cgiBinary);
-				}
-			}
+		if (($cgiBinary = self::phpCgiFor($parsed, $scriptPath)) !== null) {
+			return self::startPhpCgi($client, $parsed, $scriptPath, $cgiBinary);
 		}
 
 		$hostPool = self::poolFor($parsed['headers']['host'] ?? '');
@@ -5432,8 +5411,18 @@ WORKER;
 	 * @private
 	 * @return {boolean} true when the connection has been handed on
 	 */
-	private static function startPhpCgi($client, $parsed, $scriptPath, $cgiBinary)
+	private static function startPhpCgi($client, $parsed, $scriptPath, $cgiBinary, $respond = null)
 	{
+		// HTTP/2: the answer goes to $respond, and the connection is not touched.
+		$started = microtime(true);
+		if ($respond) {
+			$answer = $respond;
+			$respond = function ($r) use ($answer, $parsed, $started) {
+				$size = isset($r['_length']) ? $r['_length'] : strlen($r['body']);
+				$answer($r);
+				self::recordCompleted($parsed, $r['status'], $size, round((microtime(true) - $started) * 1000, 1), false);
+			};
+		}
 		$pair = $pid = false;
 		if (function_exists('pcntl_fork') and function_exists('posix_setpgid') and function_exists('posix_kill')) {
 			$pair = @stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, 0);
@@ -5443,7 +5432,16 @@ WORKER;
 		}
 		if ($pid === false or $pid === -1) {
 			if ($pair) { fclose($pair[0]); fclose($pair[1]); }
-			return self::handlePhpCgi($client, $parsed, $scriptPath, $cgiBinary);
+			if (!$respond) return self::handlePhpCgi($client, $parsed, $scriptPath, $cgiBinary);
+			$whole = fopen('php://temp', 'w+b');
+			self::handlePhpCgi($whole, $parsed, $scriptPath, $cgiBinary);
+			rewind($whole);
+			$body = new Q_WebServer_Spool();
+			$head = '';
+			while (($line = fgets($whole)) !== false and rtrim($line, "\r\n") !== '') $head .= rtrim($line, "\r\n") . "\r\n";
+			while (($bytes = (string) fread($whole, 262144)) !== '') $body->add($bytes);
+			$respond(self::cgiResponse(rtrim($head, "\r\n"), $body));
+			return true;
 		}
 
 		if ($pid === 0) {
@@ -5481,19 +5479,136 @@ WORKER;
 		@posix_setpgid($pid, $pid); // whichever of the two comes first
 		self::$cgiPids[$pid] = true;
 		fclose($pair[1]);
-		$key = (int) $client;
-		$started = microtime(true);
+		// One connection can have several of them (HTTP/2): by its own socket.
+		$key = (int) $pair[0];
 		self::$cgiWaiting[$key] = $pair[0];
 		$over = function () use ($key) {
 			unset(self::$cgiRunning[$key], self::$cgiWaiting[$key]);
 			self::nextPhpCgi();
 		};
-		Q_WebServer_Upstream::pass($client, $pair[0], $over, function ($status, $bytes) use ($over, $parsed, $started) {
+		if ($respond) self::collectPhpCgi($pair[0], $over, $respond);
+		else Q_WebServer_Upstream::pass($client, $pair[0], $over, function ($status, $bytes) use ($over, $parsed, $started) {
 			$over();
 			self::recordCompleted($parsed, $status, $bytes, round((microtime(true) - $started) * 1000, 1), false);
 		});
 		self::nextPhpCgi();
 		return true;
+	}
+
+	/**
+	 * The php-cgi to run a script with, when one of Q.webserver.cgi.patterns
+	 * matches it; whatever protocol it was asked for over.
+	 * @method phpCgiFor
+	 * @static
+	 * @private
+	 * @return {string|null}
+	 */
+	private static function phpCgiFor($parsed, $scriptPath)
+	{
+		static $cgiPatterns = null;
+		static $cgiBinary = null;
+		if ($cgiPatterns === null) {
+			// Opt-in everywhere, as docs/configuration.md says ([]). Without
+			// pcntl the default used to be ["*"], meant as "every script
+			// through php-cgi"; as a regex "*" is invalid, so it never matched,
+			// and the portable pool is what isolates requests there now.
+			$cgiPatterns = Q_Config::get('Q', 'webserver', 'cgi', 'patterns', array());
+			if (!is_array($cgiPatterns)) $cgiPatterns = array($cgiPatterns);
+			$cgiBinary = Q_Config::get('Q', 'webserver', 'cgi', 'binary', null);
+			if (!$cgiBinary) {
+				// Auto-detect php-cgi
+				foreach (array('php-cgi', 'php-cgi8.3', 'php-cgi8.2', 'php-cgi8.1') as $bin) {
+					$whichCmd = PHP_OS_FAMILY === 'Windows' ? 'where' : 'which';
+					$nullDev = PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null';
+					$path = trim(shell_exec("$whichCmd $bin 2>$nullDev") ?? '');
+					if ($path) {
+						$path = explode("\n", $path)[0]; // Windows 'where' may return multiple lines
+						if (is_file($path)) { $cgiBinary = trim($path); break; }
+					}
+				}
+			}
+		}
+		// Never for a host in a pool of its own user: php-cgi would run as the server's user.
+		if (!empty($cgiPatterns) && $cgiBinary
+			&& !isset(self::$poolHosts[Q_WebServer_HostRules::hostName($parsed['headers']['host'] ?? '')])) {
+			$relPath = '/' . ltrim(str_replace(DS, '/', substr($scriptPath, strlen(self::$rootDir))), '/');
+			foreach ($cgiPatterns as $pattern) {
+				if (self::cgiPatternMatches($pattern, $relPath)) {
+					return $cgiBinary;
+				}
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * The answer of a php-cgi request, which its process writes as HTTP/1.1,
+	 * for a request that is answered otherwise (HTTP/2).
+	 * @method collectPhpCgi
+	 * @static
+	 * @private
+	 * @param {resource} $from
+	 * @param {callable} $begun called when the first bytes have come
+	 * @param {callable} $done given the response at the end
+	 */
+	private static function collectPhpCgi($from, $begun, $done)
+	{
+		stream_set_blocking($from, false);
+		$head = '';
+		$body = null;
+		$watcher = null;
+		$watcher = Q_Evented::onReadable($from, function () use ($from, &$watcher, &$head, &$body, $begun, $done) {
+			$bytes = @fread($from, 262144);
+			if ($bytes === false or $bytes === '') {
+				if (is_resource($from) and !feof($from)) return;
+				Q_Evented::cancel($watcher);
+				if (is_resource($from)) fclose($from);
+				$begun();
+				$done(self::cgiResponse($body === null ? '' : $head, $body));
+				$body = null;
+				return;
+			}
+			if ($body !== null) { $body->add($bytes); return; }
+			if ($head === '') $begun();
+			$head .= $bytes;
+			$end = strpos($head, "\r\n\r\n");
+			if ($end === false) return;
+			$body = new Q_WebServer_Spool();
+			$body->add((string) substr($head, $end + 4));
+			$head = substr($head, 0, $end);
+		});
+	}
+
+	/** The parts of an HTTP/1.1 answer; 502 when it is not whole. */
+	private static function cgiResponse($head, $body)
+	{
+		$lines = explode("\r\n", $head);
+		$status = preg_match('#^HTTP/1\.\d (\d{3})#', (string) array_shift($lines), $m) ? (int) $m[1] : 0;
+		$headers = $cookies = array();
+		$length = null;
+		foreach ($lines as $line) {
+			$p = explode(':', $line, 2);
+			if (!isset($p[1])) continue;
+			$name = strtolower($p[0]);
+			$value = trim($p[1]);
+			if ($name === 'set-cookie') $cookies[] = $value;
+			elseif ($name === 'content-length') $length = (int) $value;
+			elseif ($name !== 'connection') $headers[$name] = $value;
+		}
+		if (!$status or ($length !== null and $body->size !== $length)) {
+			return array('status' => 502, 'body' => self::renderErrorPage(502),
+				'headers' => array('content-type' => 'text/html; charset=utf-8'), 'cookies' => array());
+		}
+		if ($body->lost) {
+			return array('status' => 503, 'body' => self::renderErrorPage(503),
+				'headers' => array('content-type' => 'text/html; charset=utf-8', 'retry-after' => '30'), 'cookies' => array());
+		}
+		$r = array('status' => $status, 'headers' => $headers, 'cookies' => $cookies, 'body' => $body->text());
+		if ($body->inFile()) {
+			$r['_length'] = $body->size;
+			$r['_source'] = $body->detach();
+		}
+		return $r;
 	}
 
 	/** Let waiting php-cgi requests begin while fewer than Q.webserver.cgi.processes run. */
@@ -5526,7 +5641,7 @@ WORKER;
 	 * @param {array} $pipes proc_open()'s; closed here
 	 * @param {string} $body
 	 * @param {float} $deadline
-	 * @return {array} stdout, stderr, the exit code (null: still running at the deadline)
+	 * @return {array} stdout (a Q_WebServer_Spool), stderr, the exit code (null: still running at the deadline)
 	 */
 	private static function cgiExchange($process, $pipes, $body, $deadline)
 	{
@@ -5534,7 +5649,8 @@ WORKER;
 		$in = $pipes[0] ?? null;
 		if ($in and $body === '') { fclose($in); $in = null; }
 		$open = array(1 => $pipes[1], 2 => $pipes[2]);
-		$out = array(1 => '', 2 => '');
+		$out = new Q_WebServer_Spool();
+		$err = '';
 		$written = 0;
 		// Until its output ends; what is on stderr by then belongs to it too.
 		while (isset($open[1]) and ($left = $deadline - microtime(true)) > 0) {
@@ -5555,12 +5671,13 @@ WORKER;
 			foreach ($open as $i => $pipe) {
 				if (!in_array($pipe, $read, true)) continue;
 				$chunk = (string) @fread($pipe, 65536);
-				$out[$i] .= $chunk;
+				if ($i === 1) $out->add($chunk);
+				else $err .= $chunk;
 				if ($chunk === '' and feof($pipe)) { fclose($pipe); unset($open[$i]); }
 			}
 		}
 		if ($in) fclose($in);
-		if (isset($open[2])) $out[2] .= (string) @stream_get_contents($open[2]);
+		if (isset($open[2])) $err .= (string) @stream_get_contents($open[2]);
 		foreach ($open as $pipe) fclose($pipe);
 		$exitCode = null;
 		if (!isset($open[1])) {
@@ -5571,7 +5688,7 @@ WORKER;
 				usleep(500);
 			}
 		}
-		return array($out[1], $out[2], $exitCode);
+		return array($out, $err, $exitCode);
 	}
 
 	/**
@@ -5740,6 +5857,16 @@ WORKER;
 			return false;
 		}
 
+		if ($stdout->lost) {
+			Q_WebServer_Log::error("CGI ($scriptPath): no room on the disk for its answer (Q.webserver.body.keepFree)",
+				'', $parsed['headers']['host'] ?? null);
+			self::sendResponse($client, 503, self::renderErrorPage(503), 'text/html; charset=utf-8', array('Retry-After' => '30'));
+			return false;
+		}
+		// A large one is in a file: its head, and then the rest from there.
+		$large = $stdout->inFile() ? $stdout : null;
+		$stdout = $large ? (string) stream_get_contents($large->handle(), 1048576) : $stdout->text();
+
 		// Handle empty response
 		if ($stdout === '') {
 			$status = ($exitCode !== 0) ? 500 : 200;
@@ -5801,7 +5928,7 @@ WORKER;
 		// Build and send response
 		// We bypass processResponse for Set-Cookie to handle multiples
 		Q_WebServer_ResponseHeaders::apply($headers, $parsed['headers']['host'] ?? '', self::streamIsTls($client), true);
-		$headers['Content-Length'] = strlen($body);
+		$headers['Content-Length'] = strlen($body) + ($large ? $large->size - strlen($stdout) : 0);
 		$headers['Connection'] = 'close';
 
 		static $reasons = array(
@@ -5823,7 +5950,12 @@ WORKER;
 			if (preg_match('/[\r\n]/', (string) $pair[0] . (string) $pair[1])) continue;
 			$out .= $pair[0] . ': ' . $pair[1] . "\r\n";
 		}
-		self::writeAll($client, $out . "\r\n" . $body);
+		$ok = self::writeAll($client, $out . "\r\n" . $body);
+		if ($large) {
+			$from = $large->handle();
+			fseek($from, strlen($stdout));
+			while ($ok and ($body = (string) fread($from, 262144)) !== '') $ok = self::writeAll($client, $body);
+		}
 
 		self::$lastStatus = $status;
 		return false;

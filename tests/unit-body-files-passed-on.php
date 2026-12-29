@@ -105,9 +105,7 @@ if (strpos((string) shell_exec('curl --version 2>/dev/null'), 'HTTP2') !== false
 			. escapeshellarg("$base/big") . " --resolve $host:$tls:127.0.0.1 " . escapeshellarg("https://$host:$tls$path")));
 	};
 	$whole = strlen($bytes) . ' ' . md5($bytes) . ' ' . strlen($bytes);
-	// cgi.patterns is read on the HTTP/1.1 path only: over HTTP/2 a worker runs the script.
-	$r = $h2('t', '/cgi-read.php');
-	check('HTTP/2, 100 MB for a script of cgi.patterns', array(preg_replace('/ \S+$/', '', $r[0]), $r[1] ?? ''), array($whole, '200'));
+	check('HTTP/2, 100 MB for php-cgi', $h2('t', '/cgi-read.php'), array("$whole cgi-fcgi", '200', '2'));
 	check('HTTP/2, 100 MB for a fresh process', $h2('t', '/fresh.php'), array("$whole cgi-fcgi", '200', '2'));
 	check('HTTP/2, 100 MB for a worker', $h2('t', '/pool.php'), array("$whole cli", '200', '2'));
 	$r = $h2('other', '/pool.php');

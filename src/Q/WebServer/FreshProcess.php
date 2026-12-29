@@ -267,7 +267,8 @@ class Q_WebServer_FreshProcess
 	 * no php-cgi to run it with (the caller runs it as before).
 	 * @method run
 	 * @static
-	 * @param {array} $req as a worker is sent it; 'bodyStream' is the body when it is in a file
+	 * @param {array} $req as a worker is sent it; 'bodyStream' is the body when it is in a file,
+	 *  'answerFile' says that a large answer may be returned as 'file' (Q_WebServer_Spool::release())
 	 * @return {array|null}
 	 */
 	static function run(array $req)
@@ -300,6 +301,7 @@ class Q_WebServer_FreshProcess
 		}
 		$body = (string) ($req['body'] ?? '');
 		$out = '';
+		$rest = null;    // the body, for a caller that can take a file
 		$err = '';
 		foreach ($pipes as $p) stream_set_blocking($p, false);
 		$in = $pipes[0] ?? null;
@@ -329,7 +331,17 @@ class Q_WebServer_FreshProcess
 			}
 			foreach ($r as $p) {
 				$data = fread($p, 65536);
-				if ($p === $pipes[1]) $out .= (string) $data;
+				if ($p === $pipes[1]) {
+					if ($rest) $rest->add((string) $data);
+					else {
+						$out .= (string) $data;
+						if (!empty($req['answerFile']) and strlen($out) > 1048576 and ($end = self::headEnd($out))) {
+							$rest = new Q_WebServer_Spool();
+							$rest->add((string) substr($out, $end));
+							$out = substr($out, 0, $end);
+						}
+					}
+				}
 				else if (strlen($err) < 65536) $err .= (string) $data;
 				if (($data === '' or $data === false) and feof($p)) {
 					fclose($p);
@@ -352,7 +364,23 @@ class Q_WebServer_FreshProcess
 		if ($out === '') {
 			return self::answer($exit === 0 ? 200 : 500, $exit === 0 ? '' : 'Internal Server Error');
 		}
-		return self::parse($out);
+		$answer = self::parse($out);
+		if ($rest and $rest->lost) {
+			error_log('no room on the disk for the answer of ' . ($req['scriptName'] ?? '') . ' (Q.webserver.body.keepFree)');
+			return self::answer(503, 'Service Unavailable');
+		}
+		if ($rest and $rest->inFile()) $answer['file'] = $rest->release();
+		elseif ($rest) $answer['body'] = $rest->text();
+		return $answer;
+	}
+
+	/** Where the body of a CGI response begins; 0 when its headers have not ended. */
+	private static function headEnd($out)
+	{
+		$end = strpos($out, "\r\n\r\n");
+		$lf = strpos($out, "\n\n");
+		if ($end === false or ($lf !== false and $lf < $end)) return $lf === false ? 0 : $lf + 2;
+		return $end + 4;
 	}
 
 	/**

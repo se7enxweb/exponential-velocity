@@ -1673,12 +1673,12 @@ class Q_WebServer_Pool
 		}
 		if (class_exists('Q_WebServer_FreshProcess', false)
 			and Q_WebServer_FreshProcess::wants($req['scriptName'] ?? '')) {
-			$fresh = Q_WebServer_FreshProcess::run($req + array('bodyStream' => Q_WebServer_Body::$input));
+			$fresh = Q_WebServer_FreshProcess::run($req + array('bodyStream' => Q_WebServer_Body::$input, 'answerFile' => true));
 			if ($fresh !== null) {
 				self::$responseStreamed = false;
 				return array('status' => $fresh['status'], 'body' => $fresh['body'],
 					'headers' => $fresh['headers'], 'cookies' => $fresh['cookies'],
-					'recycle' => '', 'streamed' => false);
+					'recycle' => '', 'streamed' => false, 'file' => $fresh['file'] ?? null);
 			}
 		}
 
@@ -3415,7 +3415,10 @@ class Q_WebServer_Pool
 			list($name, $size) = array_pad((array) $resp['_answer'], 2, 0);
 			$source = Q_WebServer_AnswerFile::take($name, (int) $size, $this->workerUid());
 			unset($resp['_answer']);
-			if ($source and $size <= self::COMPRESS_WHOLE and $this->wouldCompress($index, $resp)) {
+			if ($source and in_array((int) ($resp['status'] ?? 200), array(204, 304), true)) {
+				fclose($source);   // these have no body
+				$size = 0;
+			} elseif ($source and $size <= self::COMPRESS_WHOLE and $this->wouldCompress($index, $resp)) {
 				// Text: sent compressed, and kept in the cache if it may be.
 				$resp['body'] = (string) stream_get_contents($source);
 				fclose($source);
