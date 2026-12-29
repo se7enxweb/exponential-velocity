@@ -115,6 +115,11 @@ if ($failed) {
 	echo "\n";
 	foreach ($failed as $name => $output) {
 		echo "  ── $name ──\n";
+		// The end of what it printed, and before it each case that failed there earlier, with what it got.
+		$early = array_slice($output, 0, -25);
+		foreach ($early as $i => $line) {
+			if (preg_match('/^\s*(?:FAIL|not ok)\b/', $line)) foreach (array_slice($early, $i, 4) as $l) echo "     $l\n";
+		}
 		foreach (array_slice($output, -25) as $line) echo "     $line\n";
 		echo "\n";
 	}
