@@ -334,7 +334,7 @@ class Q_WebSocket
 			if (!is_array($got)) return;
 			// Ack-only response (client responding to server RPC)
 			if (isset($got['ack']) && !isset($got['event'])) {
-				self::handleRpcResponse($got['ack'], $got['data'] ?? null);
+				self::handleRpcResponse($socketKey, $got['ack'], $got['data'] ?? null);
 				return;
 			}
 			$msg = array('event' => $got['event'] ?? null, 'data' => $got['data'] ?? array());
@@ -349,6 +349,7 @@ class Q_WebSocket
 		if (isset(self::$clients[$socketKey])) {
 			foreach (self::$clients[$socketKey]['channels'] as $ch => $_) {
 				if (isset(self::$roomWorkers[$ch])) {
+					if (!self::isRoomEvent(self::$roomWorkers[$ch]['handler'], $event)) return;
 					// Forward to room worker with sender info
 					$msg['_socketId'] = $socketKey;
 					self::sendToRoomWorker($ch, $msg);
@@ -480,18 +481,22 @@ class Q_WebSocket
 	 * @method otherUse
 	 * @static
 	 * @param {string} $name
+	 * @param {boolean} [$inRoom=false] for the event of a room, which has its
+	 *  folder for that
 	 * @return {string|null}
 	 */
-	static function otherUse($name)
+	static function otherUse($name, $inRoom = false)
 	{
 		$dir = implode(DIRECTORY_SEPARATOR, array_slice(explode('/', $name), 0, -1));
 		$name = self::spelling($name);
 		if (strpos($name, 'q/') === 0) return 'it is in Q/';
 		foreach (self::namedInSettings() as $what => $list) {
+			if ($inRoom and $what === 'rooms') continue;
 			foreach ($list as $n => $below) {
 				if ($name === (string) $n or ($below and strpos($name, "$n/") === 0)) return "it is named in the settings of $what";
 			}
 		}
+		if ($inRoom) return null;
 		$parts = explode('/', $name);
 		if (in_array(end($parts), array('connect', 'disconnect'), true)) return 'it is for namespaces';
 		foreach (self::handlerDirs() as $base) {
@@ -539,6 +544,37 @@ class Q_WebSocket
 			if (is_string($map[$k] ?? null)) $r['connections'][self::spelling($map[$k])] = false;
 		}
 		return $r;
+	}
+
+	/**
+	 * The event's name below the room's handler: "chat/message" and "message"
+	 * are both "message" for "chat/room".
+	 */
+	private static function roomEventName($handler, $event)
+	{
+		$hParts = explode('/', $handler);
+		$eParts = explode('/', ltrim($event, '_'));
+		while (count($hParts) > 0 && count($eParts) > 1
+			&& $hParts[0] === $eParts[0]) {
+			array_shift($hParts);
+			array_shift($eParts);
+		}
+		return implode('/', $eParts);
+	}
+
+	/**
+	 * Whether a member's message runs this event of a room. A room's init,
+	 * join, leave, tick and destroy come from the server.
+	 */
+	private static function isRoomEvent($handler, $event)
+	{
+		$short = self::roomEventName($handler, $event);
+		if (!preg_match(self::EVENT_NAME, $short) or !Q_WebServer::isAppEvent("$handler/$short")) return false;
+		$why = ($event[0] === '_' or in_array(self::spelling(ltrim($short, '_')), array('init', 'join', 'leave', 'tick', 'destroy', 'shutdown'), true))
+			? 'in a room it comes from the server' : self::otherUse("$handler/$short", true);
+		if ($why === null) return true;
+		self::say("$handler/$short", $why);
+		return false;
 	}
 
 	/**
@@ -636,7 +672,7 @@ class Q_WebSocket
 				$arr = json_decode($rest, true, self::MAX_DEPTH);
 				$result = (is_array($arr) && !empty($arr)) ? $arr[0] : null;
 				if ($ackId !== null) {
-					self::handleRpcResponse($ackId, $result);
+					self::handleRpcResponse($socketKey, $ackId, $result);
 				}
 				return null;
 
@@ -972,18 +1008,7 @@ class Q_WebSocket
 					));
 					// Lifecycle events: _join → handler/join
 					// User events: chat/message → handler/message (strip shared prefix)
-					$shortEvent = ltrim($event, '_');
-					// If event shares a prefix with the handler path, strip it
-					// e.g. handler="chat/room", event="chat/message" → "message"
-					$hParts = explode('/', $handler);
-					$eParts = explode('/', $shortEvent);
-					while (count($hParts) > 0 && count($eParts) > 1
-						&& $hParts[0] === $eParts[0]) {
-						array_shift($hParts);
-						array_shift($eParts);
-					}
-					$shortEvent = implode('/', $eParts);
-					$eventPath = $handler . '/' . $shortEvent;
+					$eventPath = $handler . '/' . self::roomEventName($handler, $event);
 					Q::event($eventPath, $p, false, false, $result);
 
 					if (Q_Socket::$_ack !== null && $result !== null) {
@@ -1024,6 +1049,7 @@ class Q_WebSocket
 			}
 		});
 		self::$roomWorkers[$roomName] = array(
+			'handler' => $handler,
 			'pid' => $pid, 'pipe' => $pair[0], 'watcher' => $ipcWatcher,
 			'members' => array(),
 		);
@@ -1213,6 +1239,7 @@ class Q_WebSocket
 		self::$pendingRpc[$ackId] = array(
 			'pipe' => $childPipe,
 			'rpcId' => $rpcId,
+			'socketId' => $socketKey,
 		);
 
 		// Send RPC call to client with ack ID
@@ -1232,10 +1259,11 @@ class Q_WebSocket
 	 * initiated the RPC call.
 	 * @return boolean True if this was an RPC ack and was handled
 	 */
-	static function handleRpcResponse($ackId, $result)
+	static function handleRpcResponse($socketKey, $ackId, $result)
 	{
 		if (!is_int($ackId) and !(is_string($ackId) and ctype_digit($ackId))) return false;
-		if (!isset(self::$pendingRpc[$ackId])) return false;
+		// From the client that was asked, not another one.
+		if (!isset(self::$pendingRpc[$ackId]) or self::$pendingRpc[$ackId]['socketId'] !== $socketKey) return false;
 
 		$pending = self::$pendingRpc[$ackId];
 		unset(self::$pendingRpc[$ackId]);

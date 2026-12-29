@@ -558,6 +558,8 @@ Same pattern as HTTP: one file per event, function name matches the path.
 | `_destroy` | `handler/destroy.php` | `room`, `event`, `data` |
 | *user event* | `handler/eventname.php` | `room`, `event`, `data` |
 
+The first five come from the server only. A member's message named `init`, `join`, `leave`, `tick`, `destroy` or `shutdown`, or beginning with `_`, does not run; give such an event of your own another name, for example `enter`.
+
 ### Example: chat room handlers
 
 ```php

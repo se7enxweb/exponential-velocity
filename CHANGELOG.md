@@ -115,6 +115,9 @@ Read these before you upgrade. The first three concern servers that run scripts 
 - **Without a list, an event runs the handler of its name, except those there for something else:** hooks, scheduled
   tasks, pages, rooms, `handlersUsingRemote`, `connect.php`, `disconnect.php` and the folder `Q/`. The log names each
   once. docs/websocket.md has the rules, and recommends the list.
+- **In a room, `init`, `join`, `leave`, `tick`, `destroy` and `shutdown` come from the server only,** and so does every
+  event whose name begins with `_`. Does your client send one of them inside a room? Give it another name, for example
+  `enter`.
 - **An event's name is a text of at most 128 characters,** and a message has at most 64 levels.
 - **Handlers of WebSocket events and of a task started in the panel run as the worker user,** as scripts and scheduled
   tasks do, where the server is started as root.
