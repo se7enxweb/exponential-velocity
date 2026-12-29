@@ -80,7 +80,7 @@ $x = '{"x":1}';
 
 // ── B: no list ──
 $start('nolist', array('events' => array('_connect' => 'hello', '_disconnect' => 'bye')));
-check('no list: recommended at the start', strpos(rh_log('nolist'), 'no list of events') !== false, true);
+check('no list: recommended at the start', rh_says('nolist', 'no list of events'), true);
 $s = $open();
 $say($s, 'counter');
 check('no list: an event by its name', $since(2), "hello counter$x");

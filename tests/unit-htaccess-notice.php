@@ -25,6 +25,7 @@ file_put_contents("$root/.htaccess", $front . "RewriteRule ^private/ - [F]\nRequ
 mkdir("$base/two");
 file_put_contents("$base/two/.htaccess", "RewriteRule ^x - [F]\n");
 rh_start('two', array('Q' => array('webserver' => array('hosts' => array('two.test' => array('root' => "$base/two"))))), 1);
+rh_says('two', 'Notice:', 2);
 $log = rh_log('two');
 check('one line for each site', substr_count($log, 'Notice:'), 2);
 check('the numbers', strpos($log, '/.htaccess has 1 rewrite rule and 1 access rule that are not applied') !== false, true);

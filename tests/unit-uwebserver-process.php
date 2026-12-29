@@ -57,6 +57,7 @@ check('...and every worker with it', array_filter($kids, function ($p) { return 
 $port = uw_free_port();
 $pidf = "$d/u.pid";
 $srv = uw_start($bin, array_merge(uw_root_args(), array("--port=$port", "--pid-file=$pidf")), $port);
+wait_for(function () use ($pidf) { return trim((string) @file_get_contents($pidf)) !== ''; }, 30);
 check('--pid-file: written with the process id', trim((string) @file_get_contents($pidf)), (string) $srv['pid']);
 check('...readable by all, writable by the owner only', sprintf('%o', fileperms($pidf) & 0777), '644');
 $p2 = uw_free_port();
