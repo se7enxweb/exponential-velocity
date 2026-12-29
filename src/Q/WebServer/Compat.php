@@ -678,6 +678,12 @@ class Q_WebServer_Compat
 	/** @var bool Whether boot ini has been captured */
 	private static $bootIniCaptured = false;
 
+	/** Let the next init() look again at what is there before a request. */
+	static function forgetBoot()
+	{
+		self::$bootHandlersCaptured = self::$bootAutoloadersCaptured = self::$bootIniCaptured = false;
+	}
+
 	/**
 	 * Initialize the compatibility layer.
 	 * Call this before dispatching any user PHP.

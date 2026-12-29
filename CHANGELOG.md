@@ -78,6 +78,8 @@ edited down to what a reader actually needs.
   `upload_tmp_dir` or the system's temporary directory (`Q.webserver.body.dir`), at most 10 GB together
   (`Q.webserver.body.totalDisk`), and 512 MB of that disk stay free (`Q.webserver.body.keepFree`). **Is your temporary
   directory in memory (tmpfs) or small? Set `Q.webserver.body.dir` to a directory on a disk before you upgrade.**
+- **Without fork (Windows), the pages of `handlers/` run in the workers,** as PHP scripts do, and no longer in the server's
+  own process. A slow one holds up nobody, and globals and static properties do not reach the next visitor.
 - **A script that prints more than 1 MB without a buffer of its own and then reads it back** with `ob_get_contents()` or
   `ob_get_length()` gets only the rest. With `ob_start()` of its own nothing changes.
 
@@ -92,6 +94,11 @@ edited down to what a reader actually needs.
 
 - **Over HTTP/2, a script matched by `Q.webserver.cgi.patterns` runs through php-cgi,** as over HTTP/1.1. It ran in a
   worker before.
+- **A reused worker puts PHP's settings back after each request:** the level of errors, the time zone, the locale, the
+  umask, the character set, libxml's errors and `$_ENV`. They stayed as one script had set them, for the next one. Does your
+  application set one of them in a file it includes once only? Set it on each request, or in `php.ini`.
+- **`header()`, `setcookie()` and `exit` work in handlers loaded by `Q.handlers.preload`.** Where there is fork, a header or
+  cookie set with PHP's own functions was lost.
 - **A form whose fields do not fit into the memory of a worker is answered 413** instead of ending the worker.
 - **Answers to `HEAD` and answers with status 204 or 304 have no body and no wrong length,** also from php-cgi. A script
   that states its own `Content-Length` no longer has it sent twice when it spells the name another way.

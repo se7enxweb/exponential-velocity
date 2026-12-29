@@ -4927,6 +4927,23 @@ class Q_WebServer
 	}
 
 	/**
+	 * Load the handlers Q.handlers.preload asks for, before the workers exist:
+	 * with the source transform, as they are loaded otherwise, or their
+	 * header(), setcookie() and exit would stay PHP's own in every process.
+	 * @method preloadHandlers
+	 * @static
+	 */
+	static function preloadHandlers()
+	{
+		if (!Q_Config::get('Q', 'handlers', 'preload', false)) return;
+		$load = function () { Q::preload(); };
+		if (self::canFork() and Q_Config::get('Q', 'compat', 'skipSourceCodeTransform', false)) return $load();
+		self::transformed($load, true);
+		// What is there before a request is known only when the workers start.
+		Q_WebServer_Compat::forgetBoot();
+	}
+
+	/**
 	 * Do something with the application's code in the server's own process,
 	 * where there is no fork. An exit() in it would end the server: the files
 	 * loaded meanwhile get the source transform, also with
@@ -4934,11 +4951,12 @@ class Q_WebServer
 	 * @method transformed
 	 * @static
 	 * @param {callable} $work
+	 * @param {boolean} [$always=false] also where there is fork
 	 * @return {mixed} what $work returns
 	 */
-	static function transformed($work)
+	static function transformed($work, $always = false)
 	{
-		if (self::canFork()) return $work();
+		if (!$always and self::canFork()) return $work();
 		if (!class_exists('Q_WebServer_Compat', false)) require_once __DIR__ . '/WebServer/Compat.php';
 		$skip = Q_Config::get('Q', 'compat', 'skipSourceCodeTransform', null);
 		Q_Config::set('Q', 'compat', 'skipSourceCodeTransform', false);
@@ -5003,14 +5021,13 @@ class Q_WebServer
 	 * What is printed and the status set by then are the answer.
 	 * @method runHandlers
 	 * @static
-	 * @private
 	 * @param {string} $page "module/action"
 	 * @param {string} $method
 	 * @param {array} $routed
 	 * @return {integer} the status, where no handler has set one
 	 * @throws {LogicException} when a handler's file does not have its function
 	 */
-	private static function runHandlers($page, $method, $routed)
+	static function runHandlers($page, $method, $routed)
 	{
 		// What Q::event() takes for a name; part of it may come from the address.
 		if (preg_match('/[^a-zA-Z0-9_\-\/]/', $page)) return self::refuseMethod(function () { return false; });
@@ -5154,6 +5171,12 @@ class Q_WebServer
 		$action = $uri->action;
 		$routed = $uri->toArray();
 		$method = $parsed['method']; // GET, POST, PUT, DELETE (case-sensitive per RFC 9110 §9.1)
+		if (!$forked and $pool = self::poolFor($parsed['headers']['host'] ?? '')) {
+			// No fork: in a worker, as PHP scripts are.
+			$parsed['_page'] = array("$module/$action", $method, $routed);
+			$parsed['_noStore'] = self::isChecked("$module/$action", $method);
+			return self::toPool($pool, $client, $parsed, '');
+		}
 
 		// Set up superglobals
 		$parsed['_scriptPath'] = ''; // no script — handler-based
@@ -5242,7 +5265,7 @@ class Q_WebServer
 			return 0;
 		}
 
-		// In-process, only where there is no fork at all (handleRoute's start).
+		// In-process, only where there is neither fork nor a pool (handleRoute's start).
 		// This is the ONE path where a process serves more than one request, so
 		// it must explicitly discard the previous request's captured state. Everything else relies on per-request processes.
 		// See requireIsolation(): we never get here without pcntl or php-cgi.
@@ -5338,6 +5361,24 @@ class Q_WebServer
 		return $scriptPath;
 	}
 
+	/** Hand a request and its connection on to a pool, which answers it. @return {boolean} false */
+	private static function toPool($pool, $client, $parsed, $scriptPath)
+	{
+		// -1 = handed on, the parent must not record it now. The pool
+		// answers from its own event and calls recordCompleted() then;
+		// recording here would log dispatch time, status 200 and the
+		// previous response's size for every script.
+		self::$lastStatus = -1;
+		$pool->dispatch($client, $parsed, $scriptPath);
+		$key = (int) $client;
+		if (isset(self::$clientWatchers[$key])) {
+			Q_Evented::cancel(self::$clientWatchers[$key]);
+		}
+		unset(self::$clientWatchers[$key], self::$clients[$key],
+			self::$buffers[$key], self::$clientState[$key]);
+		return false;
+	}
+
 	/**
 	 * Route a .php script to the worker pool or dispatch in-process.
 	 * @return {boolean} false (connection closes after response)
@@ -5371,21 +5412,7 @@ class Q_WebServer
 		}
 
 		$hostPool = self::poolFor($parsed['headers']['host'] ?? '');
-		if ($hostPool) {
-			// -1 = handed on, the parent must not record it now. The pool
-			// answers from its own event and calls recordCompleted() then;
-			// recording here would log dispatch time, status 200 and the
-			// previous response's size for every script.
-			self::$lastStatus = -1;
-			$hostPool->dispatch($client, $parsed, $scriptPath);
-			$key = (int) $client;
-			if (isset(self::$clientWatchers[$key])) {
-				Q_Evented::cancel(self::$clientWatchers[$key]);
-			}
-			unset(self::$clientWatchers[$key], self::$clients[$key],
-				self::$buffers[$key], self::$clientState[$key]);
-			return false;
-		}
+		if ($hostPool) return self::toPool($hostPool, $client, $parsed, $scriptPath);
 
 		// No pool — a process of its own, if pcntl is available.
 		// This protects the server from exit()/die() in scripts

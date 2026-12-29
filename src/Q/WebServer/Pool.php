@@ -1850,6 +1850,15 @@ class Q_WebServer_Pool
 			\Q_WebServer::parseMultipart($origCt, $raw, $_POST, $_FILES);
 		}
 		$_REQUEST = array_merge($_GET, $_POST);
+		if (isset($req['page'])) {
+			// What Q_Request::input() gives.
+			if ($inFile and Q_WebServer_Body::fits(fstat($inFile)['size'])) {
+				rewind($inFile);
+				$raw = (string) stream_get_contents($inFile);
+			}
+			\Q_WebServer_State::setInput($raw);
+			if (class_exists('Q_Request') and property_exists('Q_Request', 'input')) Q_Request::$input = $raw;
+		}
 
 		// php://input workaround — register a custom stream wrapper
 		// so file_get_contents('php://input') works in persistent workers.
@@ -1903,7 +1912,8 @@ class Q_WebServer_Pool
 		// (no-op in wrapper mode). See Q_WebServer_Compat::enter().
 		if (class_exists('Q_WebServer_Compat', false)) Q_WebServer_Compat::enter();
 		try {
-			include($req['scriptFilename']);
+			if (isset($req['page'])) $status = Q_WebServer::runHandlers(...$req['page']);
+			else include($req['scriptFilename']);
 			// Collect headers from native header() (works in fpm, no-op in CLI)
 			foreach (headers_list() as $h) {
 				if (strpos($h, ':') !== false) {
@@ -1934,7 +1944,7 @@ class Q_WebServer_Pool
 			// Recover status from the Platform's own error state.
 			// Same fix as dispatchToQ: http_response_code() is a no-op under
 			// CLI SAPI, so the Platform's 412/424 errors arrive as 200.
-			if ($status === 200
+			if ($status === 200 and !isset($req['page'])
 			and class_exists('Q_Response', false)
 			and method_exists('Q_Response', 'getErrors')) {
 				try {
@@ -2001,6 +2011,10 @@ class Q_WebServer_Pool
 			// client, so an error page can neither replace them nor follow
 			// them: the stream just ends here. The log has the reason.
 			Q_WebServer_Capture::discard();
+		} elseif ($__qPoolFailure !== null and isset($req['page'])) {
+			// As a page is answered in a process forked for it.
+			$headers['Content-Type'] = 'application/json';
+			echo json_encode(array('error' => Q_WebServer_ErrorReport::body($__qPoolFailure)));
 		} elseif ($__qPoolFailure !== null) {
 			$e = $__qPoolFailure;
 			// PHP hands an uncaught exception to the handler the application
@@ -2858,6 +2872,8 @@ class Q_WebServer_Pool
 				? $parsed['_body']->path($this->workerUid()) : null,
 			'scriptFilename' => $scriptPath,
 			'scriptName'     => self::scriptName($scriptPath),
+			// A page of handlers/ instead of a script: what runHandlers() takes.
+			'page'           => $parsed['_page'] ?? null,
 			// script.php/extra/path: the part after the script, which
 			// splitPathInfo() found. It was never passed on, so a pooled script
 			// saw no PATH_INFO and PHP_SELF without it, and every framework URL
@@ -3467,7 +3483,7 @@ class Q_WebServer_Pool
 		// Offer the response to the cache. Every other dispatch path does
 		// this; the pooled path did not, so Q_WebServer_Cache::get() in
 		// route() could only ever miss -- nothing was ever stored.
-		if (isset($this->workerRequests[$index]) and !isset($resp['_source'])) {
+		if (isset($this->workerRequests[$index]) and !isset($resp['_source']) and empty($this->workerRequests[$index]['_noStore'])) {
 			Q_WebServer_Cache::put($this->workerRequests[$index], $resp);
 		}
 	}

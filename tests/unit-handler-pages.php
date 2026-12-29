@@ -96,6 +96,7 @@ mkdir($ini);
 file_put_contents("$ini/nofork.ini", "disable_functions=pcntl_fork\n");
 $ways = array('as is' => array(), 'preload' => array('handlers' => array('preload' => true)),
 	'no transform' => array('compat' => array('skipSourceCodeTransform' => true)), 'no fork' => array(), 'no fork, no transform' => array('compat' => array('skipSourceCodeTransform' => true)), 'no fork, preload' => array('handlers' => array('preload' => true)),
+	'no fork, no pool' => array(), 'no fork, no pool, preload' => array('handlers' => array('preload' => true), 'compat' => array('skipSourceCodeTransform' => true)),
 	'--app' => array());
 $n = 0;
 foreach ($ways as $how => $c) {
@@ -105,7 +106,7 @@ foreach ($ways as $how => $c) {
 	if ($how === '--app') $GLOBALS['rh_extra_args'][] = "--app=$base";
 	$fork = strpos($how, 'no fork') !== 0;
 	if (!$fork) putenv('PHP_INI_SCAN_DIR=' . PHP_CONFIG_FILE_SCAN_DIR . ":$ini");
-	$port = rh_start($name = 'pages' . ++$n, array('Q' => $c), 2);
+	$port = rh_start($name = 'pages' . ++$n, array('Q' => $c), strpos($how, 'no pool') ? 0 : 2);
 	putenv('PHP_INI_SCAN_DIR');
 	$since();
 	// ── A ──
@@ -156,7 +157,7 @@ foreach ($ways as $how => $c) {
 	$ask('/t/leads');
 	// PHP's own setcookie() needs the source transform.
 	preg_match_all('/^set-cookie: (\w+=\w+)/mi', $ask('/t/bakes')[2], $own);
-	check("$how: the cookies of a page, each once", $own[1], array_merge(array('sid=1', 'a=2'), in_array($how, array('preload', 'no transform'), true) ? array() : array('b=3')));
+	check("$how: the cookies of a page, each once", $own[1], array_merge(array('sid=1', 'a=2'), $how === 'no transform' ? array() : array('b=3')));
 	check("$how: no header of the answers before", preg_match('/^(?:location|x-why|set-cookie):/mi', $ask('/t/open')[2]), 0);
 	if (!$fork) {
 		$since();

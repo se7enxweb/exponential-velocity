@@ -2,8 +2,8 @@
 /**
  * What one request sets, the next one does not find.
  *
- * Without fork the pages of handlers/ run in the server's own process, one after
- * the other, and PHP scripts in reused worker processes. Each part here is set by
+ * Without fork the pages of handlers/ run in reused worker processes, as PHP scripts
+ * do, and without a pool in the server's own, one after the other. Each part here is set by
  * one page; after it another page, asked over a connection of its own, tells what
  * it finds. The same for reused workers where there is fork.
  *
@@ -48,12 +48,19 @@ $parts = array(
 	'errors of libxml' => 'if (function_exists("libxml_use_internal_errors")) { libxml_use_internal_errors(true); simplexml_load_string("<FIRST"); }',
 	'$_ENV' => '$_ENV["WHO"] = "FIRST";',
 );
+// The application's own; without a pool these stay (docs/routing.md).
+$own = array(
+	'a global' => '$GLOBALS["who"] = "FIRST";',
+	'a static property' => 'Mine::$who = "FIRST";',
+);
 $read = <<<'E'
 $o = array('session' => session_status(), 'id' => session_id(), 'data' => $_SESSION ?? null,
 	'errors' => count((array) Q_Response::getErrors()), 'redirected' => empty(Q_Response::$redirected),
 	'cookies' => empty(Q_Response::$cookies), 'code' => http_response_code(), 'buffers' => ob_get_level(),
 	'precision' => ini_get('precision'), 'env' => array(getenv('WHO'), $_ENV['WHO'] ?? null), 'dir' => getcwd(),
 	'vars' => array($_GET, $_POST, $_COOKIE, $_REQUEST, $_SERVER['WHO'] ?? null, $_SERVER['HTTP_X_FROM'] ?? null, $_FILES),
+	'own' => array($GLOBALS['who'] ?? null, Mine::$who),
+	'input' => method_exists('Q_Request', 'input') ? Q_Request::input() : null,
 	'body' => file_get_contents('php://input'), 'raw' => (string) ($GLOBALS['HTTP_RAW_POST_DATA'] ?? ''),
 	'from' => function_exists('getallheaders') ? (getallheaders()['X-From'] ?? null) : null, 'list' => headers_list(),
 	'level' => error_reporting(), 'zone' => date_default_timezone_get(), 'locale' => setlocale(LC_ALL, 0), 'umask' => umask(),
@@ -67,17 +74,19 @@ echo json_encode($o);
 E;
 $write = function ($name, $code) use ($base, $root) {
 	@mkdir("$base/handlers/t/$name", 0777, true);
+	$code = "require_once '$base/mine.php'; $code";
 	file_put_contents("$base/handlers/t/$name/post.php", "<?php function t_{$name}_post(&\$p, &\$r) { $code }");
 	file_put_contents("$base/handlers/t/$name/get.php", "<?php function t_{$name}_get(&\$p, &\$r) { $code }");
 	file_put_contents("$root/$name.php", "<?php $code");
 };
+file_put_contents("$base/mine.php", '<?php class Mine { public static $who; }');
 $write('read', $read);
 $names = array();
-foreach ($parts as $what => $code) $write($names[$what] = 'p' . count($names), $code);
+foreach ($parts + $own as $what => $code) $write($names[$what] = 'p' . count($names), $code);
 
 // All of them in one page, for the Platform, where only fallback.handler names one.
 $cases = '';
-foreach ($parts as $what => $code) $cases .= "case '{$names[$what]}': $code return;\n";
+foreach ($parts + $own as $what => $code) $cases .= "case '{$names[$what]}': $code return;\n";
 $write('any', 'switch (substr($_SERVER["REQUEST_URI"], 5, strcspn($_SERVER["REQUEST_URI"], "?", 5))) { ' . $cases . '} ' . $read);
 
 $ask = function ($path, $first = false) use (&$port) {
@@ -101,12 +110,14 @@ $other = function ($now, $clean) {
 };
 
 $ways = array(
-	'a page, no fork' => array('/t/%s', $parts, false, array()),
-	'a page, no fork, no transform' => array('/t/%s', $parts, false, array('compat' => array('skipSourceCodeTransform' => true))),
-	'a script, no fork' => array('/%s.php', $parts, false, array()),
-	'a script in a reused worker' => array('/%s.php', $parts, true, array()),
+	'a page, no fork, no pool' => array('/t/%s', $parts, false, array()),
+	'a page, no fork, no pool, no transform' => array('/t/%s', $parts, false, array('compat' => array('skipSourceCodeTransform' => true))),
+	'a page, no fork' => array('/t/%s', $parts + $own, false, array()),
+	'a script, no fork' => array('/%s.php', $parts + $own, false, array()),
+	'a script in a reused worker' => array('/%s.php', $parts + $own, true, array()),
+	'a page, no fork, no pool, --app' => array('/t/%s', $parts, false, array()),
+	'a page, no fork, --app' => array('/t/%s', $parts + $own, false, array()),
 );
-$ways['a page, no fork, --app'] = array('/t/%s', $parts, false, array());
 $n = 0;
 $platform = getenv('QBIX_PLATFORM_DIR');
 if ($platform) {
@@ -114,13 +125,15 @@ if ($platform) {
 	shell_exec('bash ' . escapeshellarg(__DIR__ . '/fixtures/make-app.sh') . ' ' . escapeshellarg($platform) . ' ' . escapeshellarg($app) . ' 2>&1');
 	foreach (array('index', 'action') as $f) unlink("$app/web/$f.php");
 	shell_exec('cp -r ' . escapeshellarg("$base/handlers/t") . ' ' . escapeshellarg("$app/handlers/t"));
-	$ways['a page, no fork, Platform'] = array('/any/%s', $parts, false, array('webserver' => array('fallback' => array('handler' => 't/any'))));
+	foreach (array(', no pool' => $parts, '' => $parts + $own) as $pool => $p) {
+		$ways["a page, no fork$pool, Platform"] = array('/any/%s', $p, false, array('webserver' => array('fallback' => array('handler' => 't/any'))));
+	}
 } else rh_note('no QBIX_PLATFORM_DIR: the Platform not run');
 foreach ($ways as $how => list($path, $what, $fork, $settings)) {
 	if ($fork and !function_exists('pcntl_fork')) continue;
 	if (!$fork) putenv('PHP_INI_SCAN_DIR=' . PHP_CONFIG_FILE_SCAN_DIR . ":$base/ini");
 	$GLOBALS['rh_extra_args'] = strpos($how, 'Platform') ? array("--app=$app") : (strpos($how, '--app') ? array("--app=$base") : array());
-	$port = rh_start($name = 'left' . (++$n), array('Q' => $settings + array('routes' => array('$module/$action' => new stdClass))), 1);
+	$port = rh_start($name = 'left' . (++$n), array('Q' => $settings + array('routes' => array('$module/$action' => new stdClass))), strpos($how, 'no pool') ? 0 : 1);
 	putenv('PHP_INI_SCAN_DIR');
 	$ask(sprintf($path, 'read'));
 	$clean = $ask(sprintf($path, 'read'));
