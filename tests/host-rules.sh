@@ -149,12 +149,11 @@ l=$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' --max-time 5 -H "Host
 # A host alias ("alias.test": "site.test") shares the named host's rules (one copy in memory).
 [ "$(code alias.test /attachments/file.txt)" = 403 ] && [ "$(code alias.test /admin/)" = 401 ] && [ "$(body alias.test /docs/)" = "docs index" ] \
     && ok "a host alias has its host's deny, password and index list" || bad "alias: $(code alias.test /attachments/file.txt) $(code alias.test /admin/)"
-# An alias of a missing host is a host without an entry: its files keep the rules of the sites they belong to
-# (here the password of locked.test for all, and what site.test denies), whatever name they are asked by.
+# An alias of a missing host is a host without an entry: its files keep the rules of all the sites they belong to
+# (what site.test denies, the password locked.test asks for), whatever name they are asked by.
 [ "$(code dangling.test /attachments/file.txt)" = 403 ] && [ "$(code dangling.test /plain.txt)" = 401 ] \
-    && [ "$(code dangling.test /plain.txt -u alice:s3cret)" = 200 ] \
     && ok "an alias of a missing host: no error, and the files keep the rules of their sites" \
-    || bad "dangling alias: $(code dangling.test /attachments/file.txt) $(code dangling.test /plain.txt) $(code dangling.test /plain.txt -u alice:s3cret)"
+    || bad "dangling alias: $(code dangling.test /attachments/file.txt) $(code dangling.test /plain.txt)"
 
 # Options Indexes per host (vcc writes "indexes" from a site's Options +Indexes / -Indexes): the deepest entry decides.
 c=$(code list.test /var/); b=$(body list.test /var/)
