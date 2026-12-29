@@ -322,19 +322,28 @@ class Q_WebSocket
 		if ($proto === 'socketio') {
 			$msg = self::parseSocketIO($socketKey, $raw);
 			if ($msg === null) return; // handled internally (ping/pong/connect)
-		} else {
-			// Bare WebSocket — plain JSON
-			$msg = json_decode($raw, true);
-			if (!$msg) return;
-			// Ack-only response (client responding to server RPC)
-			if (isset($msg['ack']) && !isset($msg['event'])) {
-				self::handleRpcResponse($msg['ack'], $msg['data'] ?? null);
+			if (!empty($msg['_own'])) {
+				// The server's own message about this connection.
+				unset($msg['_own']);
+				self::sendToWorker($socketKey, $msg, $path);
 				return;
 			}
-			if (empty($msg['event'])) return;
+		} else {
+			// Bare WebSocket — plain JSON
+			$got = json_decode($raw, true, self::MAX_DEPTH);
+			if (!is_array($got)) return;
+			// Ack-only response (client responding to server RPC)
+			if (isset($got['ack']) && !isset($got['event'])) {
+				self::handleRpcResponse($got['ack'], $got['data'] ?? null);
+				return;
+			}
+			$msg = array('event' => $got['event'] ?? null, 'data' => $got['data'] ?? array());
+			$ack = $got['ack'] ?? null;
+			if (is_int($ack) or (is_string($ack) and strlen($ack) <= 64)) $msg['ack'] = $ack;
 		}
 
 		$event = $msg['event'];
+		if (!is_string($event) or $event === '' or strlen($event) > self::MAX_EVENT_NAME) return;
 
 		// Check if this event should go to a room worker instead
 		if (isset(self::$clients[$socketKey])) {
@@ -349,6 +358,13 @@ class Q_WebSocket
 		}
 
 		// Default: per-connection worker
+		if (self::eventHandler($event) === null) return;
+		self::sendToWorker($socketKey, $msg, $path);
+	}
+
+	/** Send a message to the connection's worker, which is started for the first one. */
+	private static function sendToWorker($socketKey, $msg, $path)
+	{
 		if (!isset(self::$workers[$socketKey])) {
 			self::spawnWorker($socketKey, $path);
 		}
@@ -370,7 +386,160 @@ class Q_WebSocket
 		}
 	}
 
-	// ── Socket.IO protocol support ──────────────────
+	// ── Which events a message runs ─────────────────
+
+	/** The longest name an event may have, and how deep a message may be nested. */
+	const MAX_EVENT_NAME = 128;
+	const MAX_DEPTH = 64;
+
+	/** What an event's name consists of: the path of a file in handlers/. */
+	const EVENT_NAME = '#^[A-Za-z0-9_\-]+(?:/[A-Za-z0-9_\-]+)*$#D';
+
+	/** @internal events already named in the log */
+	private static $said = array();
+
+	/**
+	 * The handler a visitor's event runs, or null for none.
+	 *
+	 * With events in Q.webserver.sockets.events (other than _connect and
+	 * _disconnect) those listed there. Without, one in handlers/ of this name,
+	 * unless it is there for something else (see otherUse()).
+	 * @method eventHandler
+	 * @static
+	 * @param {string} $event
+	 * @return {string|null}
+	 */
+	static function eventHandler($event)
+	{
+		// "_connect" and the like are the server's own.
+		if (!is_string($event) or $event === '' or strlen($event) > self::MAX_EVENT_NAME or $event[0] === '_') return null;
+		$map = self::eventMap();
+		if (isset($map[$event])) return is_string($map[$event]) && $map[$event] !== '' ? $map[$event] : null;
+		if (!preg_match(self::EVENT_NAME, $event) or !Q_WebServer::isAppEvent($event)) return null;
+		$why = self::isMapped($map) ? 'other events are listed' : self::otherUse($event);
+		if ($why === null) return $event;
+		self::say($event, $why);
+		return null;
+	}
+
+	private static function eventMap()
+	{
+		$map = Q_Config::get('Q', 'webserver', 'sockets', 'events', array());
+		return is_array($map) ? $map : array();
+	}
+
+	private static function isMapped($map)
+	{
+		unset($map['_connect'], $map['_disconnect']);
+		return (bool) $map;
+	}
+
+	/** Say once in the log that an event does not run. */
+	private static function say($event, $why)
+	{
+		if (isset(self::$said[$event]) or count(self::$said) >= 100) return;
+		self::$said[$event] = true;
+		fwrite(STDERR, "  websocket: event $event not run: $why. See Q.webserver.sockets.events in docs/websocket.md\n");
+	}
+
+	/**
+	 * Recommend the list at the start, where the site has handlers and none.
+	 * @method recommendEvents
+	 * @static
+	 */
+	static function recommendEvents()
+	{
+		if (self::isMapped(self::eventMap())) return;
+		foreach (self::handlerDirs() as $dir) {
+			if (!is_dir($dir)) continue;
+			fwrite(STDERR, "  websocket: this site has handlers and no list of events. If visitors send events, list them in"
+				. " Q.webserver.sockets.events (docs/websocket.md)\n");
+			return;
+		}
+	}
+
+	/** The directories handlers are looked for in; with the Platform's Q, on the include path. */
+	private static function handlerDirs()
+	{
+		$dirs = array();
+		foreach (property_exists('Q', 'paths') ? Q::$paths : explode(PATH_SEPARATOR, get_include_path()) as $base) {
+			$dirs[] = rtrim($base, '/\\') . DIRECTORY_SEPARATOR . 'handlers';
+		}
+		return $dirs;
+	}
+
+	/** Names whose functions are the same, and on some systems the files, in one spelling. */
+	private static function spelling($name)
+	{
+		return strtolower(str_replace('-', '_', (string) $name));
+	}
+
+	/**
+	 * What else a handler is there for, so that it runs as a visitor's event
+	 * only when it is listed: null when there is nothing.
+	 * @method otherUse
+	 * @static
+	 * @param {string} $name
+	 * @return {string|null}
+	 */
+	static function otherUse($name)
+	{
+		$dir = implode(DIRECTORY_SEPARATOR, array_slice(explode('/', $name), 0, -1));
+		$name = self::spelling($name);
+		if (strpos($name, 'q/') === 0) return 'it is in Q/';
+		foreach (self::namedInSettings() as $what => $list) {
+			foreach ($list as $n => $below) {
+				if ($name === (string) $n or ($below and strpos($name, "$n/") === 0)) return "it is named in the settings of $what";
+			}
+		}
+		$parts = explode('/', $name);
+		if (in_array(end($parts), array('connect', 'disconnect'), true)) return 'it is for namespaces';
+		foreach (self::handlerDirs() as $base) {
+			foreach (@scandir($dir === '' ? $base : $base . DIRECTORY_SEPARATOR . $dir) ?: array() as $file) {
+				if (preg_match('/^(?:validate|response|get|head|post|put|delete|patch|options)\.(?:php|safe)$/iD', $file)) {
+					return "$file beside it makes this the folder of a page";
+				}
+			}
+		}
+		return null;
+	}
+
+	/** Handlers the settings name for other things: what => (name => whether also those below it). */
+	private static function namedInSettings()
+	{
+		$r = array('hooks' => array(), 'other servers' => array(), 'the scheduler' => array(), 'pages' => array(), 'rooms' => array(), 'connections' => array());
+		foreach (array('handlersBeforeEvent', 'handlersAfterEvent') as $k) {
+			$hooks = Q_Config::get('Q', $k, array());
+			if (is_array($hooks)) array_walk_recursive($hooks, function ($h) use (&$r) {
+				if (is_string($h)) $r['hooks'][self::spelling($h)] = false;
+			});
+		}
+		foreach (array('handlersUsingRemote', 'handlersRemote') as $k) {
+			foreach ((array) Q_Config::get('Q', $k, array()) as $name => $_) $r['other servers'][self::spelling($name)] = false;
+		}
+		foreach ((array) Q_Config::get('Q', 'scheduler', array()) as $name => $task) {
+			$r['the scheduler'][self::spelling($name)] = false;
+			if (is_array($task) and is_string($task['handler'] ?? null)) $r['the scheduler'][self::spelling($task['handler'])] = false;
+		}
+		$fallback = Q_Config::get('Q', 'webserver', 'fallback', null);
+		if (is_array($fallback) and is_string($fallback['handler'] ?? null)) $r['pages'][self::spelling($fallback['handler'])] = true;
+		foreach ((array) Q_Config::get('Q', 'routes', array()) as $route) {
+			$route = (array) $route;
+			// An event that decides whether the route is taken.
+			if (is_string($route[''] ?? null)) $r['pages'][self::spelling($route[''])] = false;
+			if (!is_string($route['module'] ?? null) or $route['module'] === '') continue;
+			$r['pages'][self::spelling($route['module'] . (is_string($route['action'] ?? null) ? '/' . $route['action'] : ''))] = true;
+		}
+		foreach ((array) self::getRoomPatterns() as $room) {
+			$room = (array) $room;
+			if (is_string($room['handler'] ?? null) and $room['handler'] !== '') $r['rooms'][self::spelling($room['handler'])] = true;
+		}
+		$map = self::eventMap();
+		foreach (array('_connect', '_disconnect') as $k) {
+			if (is_string($map[$k] ?? null)) $r['connections'][self::spelling($map[$k])] = false;
+		}
+		return $r;
+	}
 
 	/**
 	 * Parse a Socket.IO/Engine.IO message. Returns normalized internal
@@ -421,7 +590,7 @@ class Q_WebSocket
 				if (Q::canHandle($connectEvent)) {
 					// Return as event so it dispatches to the handler
 					return array('event' => $connectEvent, 'data' => array(),
-						'_ns' => $ns, '_nsConnect' => true, '_nsSid' => $sid);
+						'_own' => true, '_ns' => $ns, '_nsConnect' => true, '_nsSid' => $sid);
 				}
 
 				// Auto-accept: send CONNECT ack
@@ -434,11 +603,10 @@ class Q_WebSocket
 				return null;
 
 			case '1': // DISCONNECT from namespace
-				$disconnectEvent = $ns ? $ns . '/disconnect' : 'disconnect';
 				if (isset(self::$clients[$socketKey]['namespaces'])) {
 					unset(self::$clients[$socketKey]['namespaces'][$ns]);
 				}
-				return array('event' => '_disconnect', 'data' => array(), '_ns' => $ns);
+				return array('event' => '_disconnect', 'data' => array(), '_own' => true, '_ns' => $ns);
 
 			case '2': // EVENT (possibly with ack)
 				// Extract optional ack ID (digits before JSON array)
@@ -449,9 +617,10 @@ class Q_WebSocket
 					$ackId = (int) substr($rest, 0, $i);
 					$rest = substr($rest, $i);
 				}
-				$arr = json_decode($rest, true);
+				$arr = json_decode($rest, true, self::MAX_DEPTH);
 				if (!is_array($arr) || empty($arr)) return null;
 				$eventName = array_shift($arr);
+				if (!is_string($eventName)) return null;
 				$data = isset($arr[0]) ? $arr[0] : array();
 				// Prepend namespace to event name
 				if ($ns) $eventName = $ns . '/' . $eventName;
@@ -464,7 +633,7 @@ class Q_WebSocket
 				while ($i < strlen($rest) && ctype_digit($rest[$i])) $i++;
 				$ackId = ($i > 0) ? (int) substr($rest, 0, $i) : null;
 				$rest = substr($rest, $i);
-				$arr = json_decode($rest, true);
+				$arr = json_decode($rest, true, self::MAX_DEPTH);
 				$result = (is_array($arr) && !empty($arr)) ? $arr[0] : null;
 				if ($ackId !== null) {
 					self::handleRpcResponse($ackId, $result);
@@ -581,10 +750,7 @@ class Q_WebSocket
 				$event = $msg['event'] ?? '';
 				if ($event === '_disconnect') break;
 
-				// A name from the visitor: an event the site has a handler for, or none.
-				if (!is_string($event)) continue;
-				$mapped = Q_Config::get('Q', 'webserver', 'sockets', 'events', $event, null);
-				if ($mapped === null and Q_WebServer::isAppEvent($event)) $mapped = $event;
+				$mapped = empty($msg['_nsConnect']) ? self::eventHandler($event) : $event;
 				if ($mapped === null) continue;
 				Q_Socket::$_ack = isset($msg['ack']) ? $msg['ack'] : null;
 
@@ -1068,6 +1234,7 @@ class Q_WebSocket
 	 */
 	static function handleRpcResponse($ackId, $result)
 	{
+		if (!is_int($ackId) and !(is_string($ackId) and ctype_digit($ackId))) return false;
 		if (!isset(self::$pendingRpc[$ackId])) return false;
 
 		$pending = self::$pendingRpc[$ackId];

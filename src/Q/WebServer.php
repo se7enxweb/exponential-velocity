@@ -2565,6 +2565,7 @@ class Q_WebServer
 				if ($what !== null) self::onControlRequest($what);
 			});
 		}
+		if (self::canFork() and class_exists('Q_Socket', false)) Q_WebSocket::recommendEvents();
 		// Engine.IO ping timer — keeps Socket.IO connections alive
 		Q_Evented::repeat(25, function () {
 			Q_WebSocket::pingSocketIO();

@@ -110,6 +110,12 @@ Read these before you upgrade. The first three concern servers that run scripts 
   you upgrade. A `validate.php` that sets a status of 300 or more, or returns `false`, ends the request. The answers of
   pages with a `validate.php` are not kept in the response cache.
 - **Such a page without any handler is answered 404,** and one without a handler for the method 405.
+- **With a list in `Q.webserver.sockets.events`, a WebSocket message runs only the events in it.** Entries for `_connect`
+  and `_disconnect` alone are not a list. Does your site list some of its events only? Add the others.
+- **Without a list, an event runs the handler of its name, except those there for something else:** hooks, scheduled
+  tasks, pages, rooms, `handlersUsingRemote`, `connect.php`, `disconnect.php` and the folder `Q/`. The log names each
+  once. docs/websocket.md has the rules, and recommends the list.
+- **An event's name is a text of at most 128 characters,** and a message has at most 64 levels.
 - **Handlers of WebSocket events and of a task started in the panel run as the worker user,** as scripts and scheduled
   tasks do, where the server is started as root.
 
