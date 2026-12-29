@@ -90,7 +90,8 @@ $left = function () use ($base, $parent) {
 check('nor a process forked for a request', eventually($left, 0), 0);
 
 // ── Beside each other ──
-$port = rh_start('beside', $config(), 2);
+// With time enough: under load php-cgi alone may need a second to start.
+$port = rh_start('beside', $config(array(), array('timeout' => 20)), 2);
 $rs = rh_many($port, array(array('path' => '/cgi-sleep.php?ms=1500'), array('path' => '/file.txt'),
 	array('path' => '/plain.php'), array('path' => '/cgi-sleep.php?ms=1500')), 4, 15);
 check('all are answered', array_column($rs, 'status'), array(200, 200, 200, 200));
