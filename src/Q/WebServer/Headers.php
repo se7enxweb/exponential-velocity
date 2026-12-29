@@ -176,7 +176,8 @@ class Q_WebServer_Headers
 		$body = self::maybeCompress($body, $ct, $requestHeaders, $headers);
 
 		// ── Send response ────────────────────────────────
-		$headers['Content-Length'] = strlen($body);
+		$source = $response['_source'] ?? null;
+		$headers['Content-Length'] = $source ? $response['_length'] : strlen($body);
 
 		// Keep-alive: persistent workers can reuse the connection.
 		// Forked children always close (the child exits after writing).
@@ -241,6 +242,12 @@ class Q_WebServer_Headers
 		foreach ($cookieHeaders as $ch) {
 			if (preg_match('/[\r\n]/', (string) $ch)) continue;
 			$out .= "Set-Cookie: $ch\r\n";
+		}
+		if ($source and !$isHead) {
+			// Out of the list of connections, whose caller closes them.
+			unset(Q_WebServer::$clients[(int) $client]);
+			Q_WebServer_AnswerFile::send($client, $out . "\r\n", $source, $response['_length']);
+			return true;
 		}
 		self::writeAll($client, $out . "\r\n" . ($isHead ? '' : $body));
 		return true;

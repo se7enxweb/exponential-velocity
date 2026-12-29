@@ -45,6 +45,21 @@ class Q_WebServer_Capture
 	/** Output flushed out of the buffer during this request. */
 	private static $captured = '';
 
+	/** How much of $captured (and of the file) was flushed, which ob_clean() does not take back. */
+	private static $flushed = 0;
+
+	/** Set by a process whose large answers go to a file (Q_WebServer_AnswerFile). */
+	public static $files = false;
+
+	/** That file while there is one: its handle, its name, the bytes in it. */
+	private static $file = null;
+
+	/** Whether there was no room for all of the output. */
+	private static $lost = false;
+
+	/** Our buffer is emptied whenever it holds this much. */
+	const PIECE = 1048576;
+
 	/** ob_get_level() of our buffer; 0 until it has been opened. */
 	private static $level = 0;
 
@@ -73,13 +88,106 @@ class Q_WebServer_Capture
 	 */
 	static function handler($buffer, $phase)
 	{
-		if (!($phase & PHP_OUTPUT_HANDLER_CLEAN)) {
-			self::$captured .= $buffer;
-			if (self::$onFlush !== null and ($phase & PHP_OUTPUT_HANDLER_FLUSH)) {
-				call_user_func(self::$onFlush);
-			}
+		if ($phase & PHP_OUTPUT_HANDLER_CLEAN) {
+			// What left the buffer only because it was full is cleaned too.
+			self::cut(self::$flushed);
+			return '';
 		}
+		self::add($buffer);
+		if ($phase & PHP_OUTPUT_HANDLER_FLUSH) self::$flushed = self::size();
+		if (self::$onFlush !== null and ($buffer !== '' or ($phase & PHP_OUTPUT_HANDLER_FLUSH))) call_user_func(self::$onFlush);
 		return '';
+	}
+
+	/** Keep a piece of the output: in memory, or in the file once it is large. */
+	private static function add($bytes)
+	{
+		if (self::$file === null) {
+			if (!self::$files or strlen(self::$captured) + strlen($bytes) <= Q_WebServer_AnswerFile::LIMIT) {
+				self::$captured .= $bytes;
+				return;
+			}
+			$made = Q_WebServer_AnswerFile::create();
+			if (!$made) {   // no directory to write to: in memory, as ever
+				self::$captured .= $bytes;
+				return;
+			}
+			self::$file = array($made[0], $made[1], 0);
+			$held = self::$captured;
+			self::$captured = '';
+			self::write($held);
+		}
+		self::write($bytes);
+	}
+
+	private static function write($bytes)
+	{
+		if (self::$lost or $bytes === '') return;
+		$n = strlen($bytes);
+		if (!Q_WebServer_AnswerFile::room($n) or @fwrite(self::$file[0], $bytes) !== $n) {
+			self::$lost = true;
+			return;
+		}
+		self::$file[2] += $n;
+	}
+
+	private static function size()
+	{
+		return self::$file !== null ? self::$file[2] : strlen(self::$captured);
+	}
+
+	private static function cut($size)
+	{
+		if (self::$file === null) {
+			if (strlen(self::$captured) > $size) self::$captured = (string) substr(self::$captured, 0, $size);
+			return;
+		}
+		self::$lost = false;
+		if ($size === 0) { self::drop(); return; }
+		ftruncate(self::$file[0], $size);
+		fseek(self::$file[0], $size);
+		self::$file[2] = $size;
+	}
+
+	/** Forget everything captured, and the file. */
+	private static function drop()
+	{
+		self::$captured = '';
+		self::$flushed = 0;
+		self::$lost = false;
+		if (self::$file === null) return;
+		$file = self::$file;
+		self::$file = null;
+		if (is_resource($file[0])) fclose($file[0]);
+		@unlink(Q_WebServer_AnswerFile::path($file[1]));
+	}
+
+	/**
+	 * After end(): the answer when it is in a file, whose name is the
+	 * caller's from then on.
+	 * @method file
+	 * @static
+	 * @return {array|false|null} name and size; false when it did not fit; null when end() returned all of it
+	 */
+	static function file()
+	{
+		if (self::$file === null) return null;
+		if (self::$lost or !fflush(self::$file[0])) { self::drop(); return false; }
+		$file = self::$file;
+		self::$file = null;
+		self::$flushed = 0;
+		fclose($file[0]);
+		return array($file[1], $file[2]);
+	}
+
+	/** After end(), for an answer that is sent as a stream: the whole of it as text. */
+	static function text()
+	{
+		if (self::$file === null) return '';
+		rewind(self::$file[0]);
+		$text = (string) stream_get_contents(self::$file[0]);
+		self::drop();
+		return $text;
 	}
 
 	/**
@@ -93,8 +201,10 @@ class Q_WebServer_Capture
 	 */
 	static function take()
 	{
+		if (self::$file !== null) return self::text();
 		$out = self::$captured;
 		self::$captured = '';
+		self::$flushed = 0;
 		return $out;
 	}
 
@@ -126,18 +236,19 @@ class Q_WebServer_Capture
 			self::dropAbove();
 			@ob_clean();
 		} else {
-			ob_start(array(__CLASS__, 'handler'), 0,
+			ob_start(array(__CLASS__, 'handler'), self::$files ? self::PIECE : 0,
 				PHP_OUTPUT_HANDLER_CLEANABLE | PHP_OUTPUT_HANDLER_FLUSHABLE);
 			self::$level = ob_get_level();
 		}
-		self::$captured = '';
+		self::drop();
 	}
 
 	/**
 	 * Finish capturing and return everything the script printed.
 	 *
 	 * Buffers the script left open are flushed down into ours first, then ours
-	 * is flushed into the captured string, leaving it empty.
+	 * is flushed into the captured string, leaving it empty. An answer that is
+	 * in a file is not returned: see file().
 	 *
 	 * @method end
 	 * @static
@@ -161,6 +272,7 @@ class Q_WebServer_Capture
 		}
 		$out = self::$captured;
 		self::$captured = '';
+		self::$flushed = 0;
 		return $out;
 	}
 
@@ -176,7 +288,7 @@ class Q_WebServer_Capture
 		if (self::$level === 0) return;
 		self::dropAbove();
 		@ob_clean();
-		self::$captured = '';
+		self::drop();
 	}
 
 	/**
@@ -192,7 +304,7 @@ class Q_WebServer_Capture
 		return self::$level > 0
 			and ob_get_level() === self::$level
 			and ob_get_length() === 0
-			and self::$captured === '';
+			and self::$captured === '' and self::$file === null;
 	}
 
 	/**

@@ -1642,7 +1642,7 @@ class Q_WebServer
 					// Offer it to the cache, exactly as the HTTP/1.1 path does.
 					// Without this the store is never filled from HTTP/2 and every
 					// request pays the full render.
-					$resp = Q_WebServer_Cache::put($parsed, $resp);
+					if (!isset($resp['_source'])) $resp = Q_WebServer_Cache::put($parsed, $resp);
 					if (!isset($resp['headers']) or !is_array($resp['headers'])) $resp['headers'] = array();
 					Q_WebServer_ResponseHeaders::apply($resp['headers'], $parsed['headers']['host'] ?? '', true, true);
 					Q_WebServer::$http2[$key]->respond($stream, $resp);
@@ -2176,7 +2176,7 @@ class Q_WebServer
 		while (true) {
 			self::closeDrainedClients();
 			// A php-cgi request's connection is no longer among the clients.
-			if ((empty(self::$clients) and !self::$cgiPids) or microtime(true) >= $deadline) break;
+			if ((empty(self::$clients) and !self::$cgiPids and !Q_WebServer_AnswerFile::busy()) or microtime(true) >= $deadline) break;
 			Q_Evented::tick(0.1); // process pending I/O briefly
 		}
 		foreach (array_keys(self::$cgiPids) as $pid) @posix_kill(-$pid, SIGKILL);
@@ -2557,6 +2557,7 @@ class Q_WebServer
 		}
 		Q_WebServer_OpcacheSweep::install();
 		Q_WebServer_Body::sweep();
+		Q_WebServer_AnswerFile::sweep();
 
 		// Request timeout — kill workers that exceed the configured limit
 		$timeout = Q_Config::get('Q', 'webserver', 'requestTimeout', 30);

@@ -187,7 +187,7 @@ class Q_WebServer_Body
 	}
 
 	/** Where the server's directories for bodies are made. */
-	protected static function base()
+	static function base()
 	{
 		$dir = (string) self::configured('body', 'dir', '');
 		if ($dir === '') $dir = (string) ini_get('upload_tmp_dir');
@@ -270,7 +270,7 @@ class Q_WebServer_Body
 	}
 
 	/** When a process started, in the kernel's ticks since boot; 0 where that cannot be read. */
-	protected static function startOf($pid)
+	static function startOf($pid)
 	{
 		$s = @file_get_contents("/proc/$pid/stat");
 		// The name, in brackets, may hold spaces: count from its end.
@@ -278,7 +278,7 @@ class Q_WebServer_Body
 	}
 
 	/** Whether the process that made a directory still runs. A number is given again: its start tells the two apart. */
-	protected static function alive($pid, $start)
+	static function alive($pid, $start)
 	{
 		$now = self::startOf($pid);
 		if ($start and $now and $start !== $now) return false;

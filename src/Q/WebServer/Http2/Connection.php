@@ -388,9 +388,7 @@ class Q_WebServer_Http2_Connection
 			if ($stream === 0) {
 				$this->sendWindow += $increment;
 				// Room on the connection may unblock any stream.
-				foreach (array_keys($this->streams) as $id) {
-					$this->flush($id);
-				}
+				$this->sendMore();
 			} elseif (isset($this->streams[$stream])) {
 				$this->streams[$stream]['sendWindow'] += $increment;
 				$this->flush($stream);
@@ -943,6 +941,10 @@ class Q_WebServer_Http2_Connection
 			}
 			$body = '';
 		}
+		// A large answer in a file (Q_WebServer_AnswerFile): read as the
+		// windows and the socket let it go out.
+		$source = $head ? null : ($response['_source'] ?? null);
+		if ($source) $length = $response['_length'];
 
 		$list = $this->headerList($status, $headers, $body, $response, $length);
 
@@ -951,7 +953,7 @@ class Q_WebServer_Http2_Connection
 		$first = substr($block, 0, $this->maxFrameSize);
 		$rest = substr($block, $this->maxFrameSize);
 		$endHeaders = $rest === '' ? $F::FLAG_END_HEADERS : 0;
-		$endStream = ($body === '' and $rest === '') ? $F::FLAG_END_STREAM : 0;
+		$endStream = ($body === '' and !$source and $rest === '') ? $F::FLAG_END_STREAM : 0;
 
 		$this->write($F::build($F::HEADERS, $endHeaders | $endStream, $stream, $first));
 
@@ -962,7 +964,7 @@ class Q_WebServer_Http2_Connection
 			$this->write($F::build($F::CONTINUATION, $flags, $stream, $chunk));
 		}
 
-		if ($body === '') {
+		if ($body === '' and !$source) {
 			// A refusal sent while the client was still sending: with no
 			// DATA to carry the end, tell it to stop now.
 			if (!empty($this->streams[$stream]['resetWhenSent'])) {
@@ -978,6 +980,11 @@ class Q_WebServer_Http2_Connection
 		}
 
 		$this->streams[$stream]['pending'] = $body;
+		if ($source) {
+			$this->streams[$stream]['source'] = $source;
+			$this->streams[$stream]['left'] = $length;
+			$this->sources = true;
+		}
 		$this->flush($stream);
 	}
 
@@ -1250,11 +1257,75 @@ class Q_WebServer_Http2_Connection
 	 */
 	function flush($stream)
 	{
+		if ($this->feeding) return;   // sendMore() comes to every stream
+		$this->feeding = true;
+		$this->flushNow($stream);
+		$this->feeding = false;
+		// What was written may have emptied the socket's queue, which the
+		// answers read from files were waiting for.
+		if ($this->sources) $this->sendMore();
+	}
+
+	/**
+	 * Send what the windows allow on every stream. First what is there
+	 * already, so that a page does not wait for a download beside it; then
+	 * the answers read from files, in turns, a piece of each.
+	 * @method sendMore
+	 */
+	protected function sendMore()
+	{
+		if ($this->feeding) return;
+		$this->feeding = true;
+		$from = array();
+		foreach (array_keys($this->streams) as $id) {
+			if (!isset($this->streams[$id])) continue;
+			if (isset($this->streams[$id]['left'])) $from[$id] = true;
+			else $this->flushNow($id);
+		}
+		do {
+			$moved = false;
+			foreach ($from as $id => $x) {
+				if (!isset($this->streams[$id])) { unset($from[$id]); continue; }
+				$was = $this->streams[$id]['left'] + strlen($this->streams[$id]['pending']);
+				$this->flushNow($id, true);
+				if (!isset($this->streams[$id])
+					or $was !== $this->streams[$id]['left'] + strlen($this->streams[$id]['pending'])) $moved = true;
+			}
+		} while ($moved and !$this->closed and strlen($this->outBuffer) <= self::AHEAD);
+		$this->sources = (bool) $from;
+		$this->feeding = false;
+	}
+
+	/**
+	 * flush() itself.
+	 * @method flushNow
+	 * @param {integer} $stream
+	 * @param {boolean} [$once] of an answer in a file, one piece
+	 */
+	protected function flushNow($stream, $once = false)
+	{
 		$F = 'Q_WebServer_Http2_Frame';
 		if (!isset($this->streams[$stream])) return;
 		if ($this->streams[$stream]['finished']) return;
 
-		while ($this->streams[$stream]['pending'] !== '') {
+		$read = false;
+		while (true) {
+			if ($this->streams[$stream]['pending'] === '') {
+				if (empty($this->streams[$stream]['source'])) return;
+				if ($once and $read) return;
+				$read = true;
+				if (strlen($this->outBuffer) > self::AHEAD) return;   // drain() comes back
+				$s =& $this->streams[$stream];
+				$s['pending'] = (string) fread($s['source'], min(self::AHEAD, $s['left']));
+				if ($s['pending'] === '') {
+					unset($s);
+					$this->streamReset($stream);
+					return;
+				}
+				$s['left'] -= strlen($s['pending']);
+				if ($s['left'] <= 0) $s['source'] = null;
+				unset($s);
+			}
 			$allowed = min(
 				$this->sendWindow,
 				$this->streams[$stream]['sendWindow'],
@@ -1269,6 +1340,7 @@ class Q_WebServer_Http2_Connection
 			// A streaming response is not over when what it has sent so far
 			// is out; only once its end was asked for (streamEnd()).
 			$last = ($this->streams[$stream]['pending'] === ''
+				&& empty($this->streams[$stream]['source'])
 				&& (empty($this->streams[$stream]['streaming'])
 					|| !empty($this->streams[$stream]['ended'])));
 
@@ -1438,9 +1510,13 @@ class Q_WebServer_Http2_Connection
 				return true;
 			}
 			$this->outBuffer = substr($this->outBuffer, $n);
+			if ($this->sources) $this->lastActivity = microtime(true);
 		}
 
 		$this->unwatchWritable();
+		// Room again for answers that are read from a file. Not from within
+		// flush(), which has not counted yet what it is writing.
+		if ($this->sources and !$this->feeding) $this->sendMore();
 		return true;
 	}
 
@@ -1462,6 +1538,13 @@ class Q_WebServer_Http2_Connection
 		$this->goaway(Q_WebServer_Http2_Frame::ENHANCE_YOUR_CALM);
 		return false;
 	}
+
+	/** Of an answer in a file: how much is read ahead of the socket. */
+	const AHEAD = 262144;
+
+	/** Whether some stream's answer is read from a file, and whether drain() is at them. */
+	protected $sources = false;
+	protected $feeding = false;
 
 	/**
 	 * Has this connection sat doing nothing for longer than it may?
@@ -1485,6 +1568,8 @@ class Q_WebServer_Http2_Connection
 		// A connection with work in hand is not idle, however quiet the peer:
 		// it may be waiting on us.
 		foreach ($this->streams as $each) {
+			// An answer from a file is one the peer has to go on taking.
+			if (isset($each['left'])) continue;
 			if (!empty($each['pending'])) return false;
 			// Nor is one with an answer being written, or still being worked
 			// out: a stream that sends an event a minute, or a request that

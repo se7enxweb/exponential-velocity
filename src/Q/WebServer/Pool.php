@@ -999,6 +999,7 @@ class Q_WebServer_Pool
 	protected function dropToIdentity($what)
 	{
 		if (class_exists('Q_WebServer_Body', false)) Q_WebServer_Body::closeAll();
+		if (class_exists('Q_WebServer_AnswerFile', false)) Q_WebServer_AnswerFile::closeAll();
 		if (!class_exists('Q_WebServer_RunAs', false)) return;
 		if ($this->identity !== null) {
 			Q_WebServer_RunAs::adopt($this->identity['plan']);
@@ -1494,7 +1495,7 @@ class Q_WebServer_Pool
 			self::$requestSocket = null;
 			self::writeMsg($socket, $resp['status'], $resp['body'],
 				$resp['headers'], $resp['cookies'] ?? array(),
-				$resp['recycle'] ?? '', $canPeak ? memory_get_peak_usage() : 0);
+				$resp['recycle'] ?? '', $canPeak ? memory_get_peak_usage() : 0, $resp['file'] ?? null);
 			$handled++;
 			if (self::$afterRequest !== null) {
 				try { call_user_func(self::$afterRequest, $handled); } catch (\Throwable $e) { /* reporting only */ }
@@ -1865,6 +1866,7 @@ class Q_WebServer_Pool
 
 		// One capture buffer for the life of the worker, reused per request --
 		// see Q_WebServer_Capture for why it is not opened afresh each time.
+		Q_WebServer_Capture::$files = true;
 		Q_WebServer_Capture::begin();
 		// A response may stream: on each flush, once it has asked to (see
 		// onCaptureFlush()), what it printed goes to the server at once.
@@ -2063,6 +2065,15 @@ class Q_WebServer_Pool
 		Q_WebServer_Capture::$onFlush = null;
 		$body = Q_WebServer_Capture::end();
 		$streamed = self::$streamStarted;
+		if ($streamed) $body .= Q_WebServer_Capture::text();
+		$file = Q_WebServer_Capture::file();
+		if ($file === false) {
+			error_log('no room on the disk for the answer to ' . ($req['uri'] ?? '') . ' (Q.webserver.body.keepFree)');
+			$file = null;
+			$status = 503;
+			$headers = array('Content-Type' => 'text/html; charset=utf-8', 'Retry-After' => '30');
+			$body = Q_WebServer::renderErrorPage(503);
+		}
 		self::$responseStreamed = $streamed;   // for writeMsg()
 		if ($streamed and self::$aborted) $body = '';
 		self::$inRequest = false;
@@ -2115,7 +2126,7 @@ class Q_WebServer_Pool
 		and method_exists('Q_WebServer_State', 'cookieHeaders')) {
 			$cookies = (array) Q_WebServer_State::cookieHeaders();
 		}
-		return compact('status', 'body', 'headers', 'cookies', 'recycle', 'streamed');
+		return compact('status', 'body', 'headers', 'cookies', 'recycle', 'streamed', 'file');
 	}
 
 	// ── Streaming responses, worker side ─────────────────────────────
@@ -3011,6 +3022,23 @@ class Q_WebServer_Pool
 		return $msg;
 	}
 
+	/** Up to this size a large answer that compresses is read into memory for that. */
+	const COMPRESS_WHOLE = 16777216;
+
+	/** Whether the answer to this worker's request is text its client takes compressed. */
+	protected function wouldCompress($index, $resp)
+	{
+		$accept = (string) ($this->workerRequests[$index]['headers']['accept-encoding'] ?? '');
+		if (!preg_match('/\b(gzip|br)\b/i', $accept)) return false;
+		$type = '';
+		foreach ((array) ($resp['headers'] ?? array()) as $k => $v) {
+			if (strcasecmp((string) $k, 'Content-Encoding') === 0) return false;
+			if (strcasecmp((string) $k, 'Content-Type') === 0) $type = (string) $v;
+		}
+		if (!class_exists('Q_WebServer_Http2_Connection')) return false;
+		return Q_WebServer_Http2_Connection::compressible($type === '' ? 'text/html' : $type, 1024);
+	}
+
 	/** What nextMessage() knows of the message at the front, by worker. */
 	protected $workerFrames = array();
 
@@ -3226,6 +3254,12 @@ class Q_WebServer_Pool
 			unset($this->watchers[$index]);
 		}
 
+		// A worker that died may leave the file of a large answer it was at.
+		if ($isEof and isset($this->workerRequests[$index]) and !empty($this->workers[$index]['pid'])
+			and (isset($this->workerClients[$index]) or !empty($this->workerResponders[$index]))) {
+			Q_WebServer_AnswerFile::sweep((int) $this->workers[$index]['pid']);
+		}
+
 		// EOF with no response. The worker died holding this request without
 		// writing a byte of the answer.
 		if ($isEof && isset($this->workerStreams[$index])) {
@@ -3375,6 +3409,28 @@ class Q_WebServer_Pool
 				$resp['headers']);
 		}
 
+		// A large answer: the worker's file, sent from there.
+		$size = strlen($resp['body'] ?? '');
+		if (isset($resp['_answer'])) {
+			list($name, $size) = array_pad((array) $resp['_answer'], 2, 0);
+			$source = Q_WebServer_AnswerFile::take($name, (int) $size, $this->workerUid());
+			unset($resp['_answer']);
+			if ($source and $size <= self::COMPRESS_WHOLE and $this->wouldCompress($index, $resp)) {
+				// Text: sent compressed, and kept in the cache if it may be.
+				$resp['body'] = (string) stream_get_contents($source);
+				fclose($source);
+			} elseif ($source) {
+				$resp['_source'] = $source;
+				$resp['_length'] = (int) $size;
+				unset($source);
+			} else {
+				$resp = array('status' => 500, 'body' => Q_WebServer::renderErrorPage(500), 'cookies' => array(),
+					'headers' => array('Content-Type' => 'text/html; charset=utf-8'));
+				$size = strlen($resp['body']);
+				Q_WebServer_Log::error('the file with a worker\'s answer cannot be used');
+			}
+		}
+
 		$responder = $this->workerResponders[$index] ?? null;
 		if ($responder) {
 			$this->workerResponders[$index] = null;
@@ -3394,7 +3450,7 @@ class Q_WebServer_Pool
 			Q_WebServer::recordCompleted(
 				$this->workerRequests[$index],
 				$resp['status'] ?? 200,
-				strlen($resp['body'] ?? ''),
+				$size,
 				(microtime(true) - $started) * 1000,
 				true, $mem
 			);
@@ -3402,7 +3458,7 @@ class Q_WebServer_Pool
 		// Offer the response to the cache. Every other dispatch path does
 		// this; the pooled path did not, so Q_WebServer_Cache::get() in
 		// route() could only ever miss -- nothing was ever stored.
-		if (isset($this->workerRequests[$index])) {
+		if (isset($this->workerRequests[$index]) and !isset($resp['_source'])) {
 			Q_WebServer_Cache::put($this->workerRequests[$index], $resp);
 		}
 	}
@@ -4553,7 +4609,7 @@ class Q_WebServer_Pool
 	}
 
 	protected static function writeMsg($sock, $status, $body, $headers,
-		$cookies = array(), $recycle = '', $mem = 0)
+		$cookies = array(), $recycle = '', $mem = 0, $file = null)
 	{
 		// Set by executeScript() for a response whose head has gone out.
 		$streamed = self::$responseStreamed;
@@ -4571,6 +4627,11 @@ class Q_WebServer_Pool
 		if ($mem > 0) {
 			$_mem = (int) $mem;
 			$fields[] = '_mem';
+		}
+		// A large body is in a file: its name and size (Q_WebServer_AnswerFile).
+		if ($file) {
+			$_answer = $file;
+			$fields[] = '_answer';
 		}
 		// How long the worker's last reset took (see findIdle()).
 		if (self::$lastResetMs > 0) {
