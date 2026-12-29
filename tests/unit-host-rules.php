@@ -222,6 +222,21 @@ $p = array('method' => 'GET', 'uri' => '/var/site/cache/public/s.css', 'path' =>
 Q_WebServer_HostRules::apply($p);
 check('wildcard: the rules of the entry apply', $p['path'], '/index_cluster.php');
 
+// Apache takes name:hash and ignores the rest of the line after a further colon
+$more = "$root.users-more";
+$bcrypt = password_hash('s3cret', PASSWORD_BCRYPT);
+$sha = '{SHA}' . base64_encode(sha1('pw', true));
+file_put_contents($more, "dora:$bcrypt:\nerin:$sha:Erin Example:note\r\nfred:$bcrypt\n# gina:$bcrypt\nnobody:\n");
+$read = Q_WebServer_HostRules::users($more);
+check('user file: a colon after the hash', $read['dora'] ?? null, $bcrypt);
+check('user file: fields after the hash', $read['erin'] ?? null, $sha);
+check('user file: a plain line as before', $read['fred'] ?? null, $bcrypt);
+check('user file: a comment names nobody', array_keys((array) $read), array('dora', 'erin', 'fred', 'nobody'));
+check('user file: the password fits', Q_WebServer_HostRules::verify('s3cret', $read['dora']), true);
+check('user file: another password does not', Q_WebServer_HostRules::verify('s3cret:', $read['dora']), false);
+check('user file: an empty hash lets nobody in', Q_WebServer_HostRules::verify('', $read['nobody']), false);
+@unlink($more);
+
 array_map('unlink', array_filter((array) glob("$root/*/*/*") + (array) glob("$root/*/*"), 'is_file'));
 @unlink($users);
 echo ($fail ? 'FAIL' : 'PASS') . ": unit-host-rules, $pass passed, $fail failed\n";

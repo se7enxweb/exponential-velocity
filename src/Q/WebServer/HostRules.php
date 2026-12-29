@@ -382,7 +382,9 @@ class Q_WebServer_HostRules
 		foreach (preg_split('/\r?\n/', $text) as $line) {
 			$line = trim($line);
 			if ($line === '' or $line[0] === '#' or strpos($line, ':') === false) continue;
-			list($u, $hash) = explode(':', $line, 2);
+			// name:hash, and whatever follows a further colon is not part of the hash: Apache reads the line that way
+			// (a comment or a real name after the hash), and no hash format has a colon.
+			list($u, $hash) = explode(':', $line, 3);
 			$users[$u] = $hash;
 		}
 		self::$userFiles[$file] = array($mt, $users);
