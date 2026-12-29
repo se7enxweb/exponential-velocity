@@ -31,7 +31,7 @@ echo $n, " ", hash_final($h);
 $MB = 1048576;
 $port = rh_start('large', array('Q' => array('webserver' => array(
 	'postMaxSize' => '300M',
-	'body' => array('totalMemory' => '24M', 'minRate' => '1M'),
+	'body' => array('totalDisk' => 0, 'totalMemory' => '24M', 'minRate' => '1M'),
 	'timeout' => array('read' => 2, 'body' => 5, 'linger' => 1),
 ))), 3);
 $pid = rh_server_pid('large');

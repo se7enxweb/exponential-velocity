@@ -1504,6 +1504,7 @@ class Q_WebServer
 			$clientIp = Q_WebServer_Proxy::clientIp($directIp, $request['headers']);
 
 			if (strpos($decoded, '/Q/') === 0 or strpos($decoded, '/.well-known/') === 0) {
+				if (!Q_WebServer_Body::load($request)) return self::http2Error(413, "Payload Too Large\n");
 				$builtin = self::route(array(
 					'method' => $request['method'],
 					'path' => $decoded,
@@ -2198,6 +2199,9 @@ class Q_WebServer
 		foreach (self::allPools() as $p) $p->shutdown();
 		self::$pool = null;
 		self::$pools = array();
+
+		// 6. The directory for large request bodies
+		if (class_exists('Q_WebServer_Body', false)) Q_WebServer_Body::removeHome();
 	}
 
 	/**
@@ -2552,6 +2556,7 @@ class Q_WebServer
 			require_once __DIR__ . '/WebServer/OpcacheSweep.php';
 		}
 		Q_WebServer_OpcacheSweep::install();
+		Q_WebServer_Body::sweep();
 
 		// Request timeout — kill workers that exceed the configured limit
 		$timeout = Q_Config::get('Q', 'webserver', 'requestTimeout', 30);
@@ -3198,6 +3203,11 @@ class Q_WebServer
 				$parsed['headers']['content-length'] = (string) $sent->size;
 			}
 			unset($sent);
+			// The server's own addresses are answered here, from the text.
+			if (strncmp((string) ($parsed['path'] ?? ''), '/Q/', 3) === 0 and !Q_WebServer_Body::load($parsed)) {
+				self::refuseBody($client, $key);
+				return;
+			}
 		}
 
 		// Parse cookies into $parsed for auth checks in parent process
@@ -4041,6 +4051,10 @@ class Q_WebServer
 			$extra[] = 'X-Qbix-Forwarded-Write: 1';
 		}
 		if ($upstream !== null) {
+			if (!Q_WebServer_Body::load($parsed)) {
+				self::refuseBody($client, (int) $client);
+				return true;
+			}
 			Q_WebServer_Upstream::relay($client, $parsed, $upstream, $extra);
 			return true;
 		}
@@ -4805,6 +4819,10 @@ class Q_WebServer
 		$_GET = $_POST = $_REQUEST = $_FILES = array();
 		if ($parsed['query']) parse_str($parsed['query'], $_GET);
 		$ct = strtolower($parsed['headers']['content-type'] ?? '');
+		if (!Q_WebServer_Body::load($parsed)) {
+			self::refuseBody($client, (int) $client);
+			return true;
+		}
 		$rawBody = $parsed['body'] ?? '';
 		if (strpos($ct, 'application/x-www-form-urlencoded') !== false) {
 			parse_str($rawBody, $_POST);
@@ -5191,6 +5209,10 @@ class Q_WebServer
 	 */
 	private static function handlePhpSubprocess($client, $parsed, $scriptPath)
 	{
+		if (!Q_WebServer_Body::load($parsed)) {
+			self::refuseBody($client, (int) $client);
+			return true;
+		}
 		// Build a small inline PHP worker that:
 		// 1. Reads request JSON from stdin
 		// 2. Sets up superglobals
@@ -5415,6 +5437,10 @@ WORKER;
 	 */
 	private static function startPhpCgi($client, $parsed, $scriptPath, $cgiBinary)
 	{
+		if (!Q_WebServer_Body::load($parsed)) {
+			self::refuseBody($client, (int) $client);
+			return true;
+		}
 		$pair = $pid = false;
 		if (function_exists('pcntl_fork') and function_exists('posix_setpgid') and function_exists('posix_kill')) {
 			$pair = @stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, 0);
@@ -6583,6 +6609,8 @@ WORKER;
 		$freshName = ($freshRoot !== '' and strncmp($freshFile, $freshRoot . '/', strlen($freshRoot) + 1) === 0)
 			? substr($freshFile, strlen($freshRoot)) : '/' . basename($freshFile);
 		if (class_exists('Q_WebServer_FreshProcess', false) and Q_WebServer_FreshProcess::wants($freshName)) {
+			if (!Q_WebServer_Body::load($parsed)) return array('status' => 413, 'body' => 'Payload Too Large',
+				'headers' => array('Content-Type' => 'text/plain; charset=utf-8'));
 			$freshHttps = Q_WebServer_Proxy::isHttps($parsed, self::connectionIsTls($parsed));
 			$freshPort = preg_match('/:(\d+)$/', (string) ($parsed['headers']['host'] ?? ''), $freshM)
 				? $freshM[1] : ($freshHttps ? '443' : '80');
@@ -6728,14 +6756,25 @@ WORKER;
 		$_GET = $_POST = $_REQUEST = $_FILES = array();
 		if ($parsed['query']) parse_str($parsed['query'], $_GET);
 		$ct = strtolower($_SERVER['CONTENT_TYPE'] ?? '');
+		$stream = Q_WebServer_Body::streamOf($parsed);
+		$isForm = strpos($ct, 'application/x-www-form-urlencoded') !== false;
+		$isJson = strpos($ct, 'application/json') !== false;
+		if ($stream and ($isForm or $isJson)) {
+			// Taken apart as a whole, so needed as a whole.
+			if (!Q_WebServer_Body::load($parsed)) return array('status' => 413, 'body' => 'Payload Too Large',
+				'headers' => array('Content-Type' => 'text/plain; charset=utf-8'));
+			$stream = null;
+		}
 		$rawBody = $parsed['body'] ?? '';
-		if (strpos($ct, 'application/x-www-form-urlencoded') !== false) {
+		if ($isForm) {
 			parse_str($rawBody, $_POST);
-		} elseif (strpos($ct, 'application/json') !== false) {
+		} elseif ($isJson) {
 			$_POST = json_decode($rawBody, true) ?: array();
 		} elseif (strpos($ct, 'multipart/form-data') !== false) {
 			$origCt = $parsed['headers']['content-type'] ?? $_SERVER['CONTENT_TYPE'] ?? '';
-			if ($compatEnabled) {
+			if ($stream) {
+				Q_WebServer_Multipart::parse($stream, $origCt, $_POST, $_FILES);
+			} elseif ($compatEnabled) {
 				Q_WebServer_Compat::parseMultipart($rawBody, $origCt);
 			} else {
 				self::parseMultipart($origCt, $rawBody, $_POST, $_FILES);
@@ -6744,6 +6783,7 @@ WORKER;
 		$_REQUEST = array_merge($_COOKIE, $_GET, $_POST); // PHP default order
 
 		// Make raw body available via Q_Request::input() and php://input
+		Q_WebServer_Body::setInput($stream);
 		Q_WebServer_State::setInput($rawBody);
 		if (class_exists('Q_Request', false)) {
 			if (property_exists('Q_Request', 'input')) Q_Request::$input = $rawBody;

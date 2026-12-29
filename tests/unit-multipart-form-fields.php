@@ -14,7 +14,7 @@
  * tests/fixtures/multipart-echo.php -- the real multipart parser of the PHP
  * running this test -- and to both of the server's parsers,
  * Q_WebServer::parseMultipart() and Q_WebServer_Compat::parseMultipart(),
- * and the three results must be identical: keys, order, types and the
+ * and to Q_WebServer_Multipart, which reads a body from a file, and the results must be identical: keys, order, types and the
  * uploaded files' contents. A few cases are also checked against a literal
  * expectation, so the test says something even where `php -S` cannot run.
  *
@@ -210,6 +210,39 @@ function viaServer($contentType, $body)
 	return $result;
 }
 
+/** A body read in pieces of a few bytes, so every mark in it is cut somewhere. */
+class SlowBody
+{
+	public $context;
+	static $body = '';
+	static $step = 1;
+	private $pos = 0;
+	function stream_open() { return true; }
+	function stream_read($n)
+	{
+		$out = (string) substr(self::$body, $this->pos, self::$step);
+		$this->pos += strlen($out);
+		return $out;
+	}
+	function stream_eof() { return $this->pos >= strlen(self::$body); }
+	function stream_stat() { return array(); }
+}
+stream_wrapper_register('slowbody', 'SlowBody');
+
+function viaStream($contentType, $body, $step)
+{
+	SlowBody::$body = $body;
+	SlowBody::$step = $step;
+	$in = fopen('slowbody://', 'rb');
+	$post = $files = array();
+	Q_WebServer_Multipart::parse($in, $contentType, $post, $files);
+	fclose($in);
+	$result = array('post' => $post, 'files' => withContents($files));
+	foreach (Q_WebServer::$uploadTempFiles as $tmp) @unlink($tmp);
+	Q_WebServer::$uploadTempFiles = array();
+	return $result;
+}
+
 function viaCompat($contentType, $body)
 {
 	$_POST = $_FILES = array();
@@ -324,11 +357,16 @@ if (!$ref) {
 		if ($php === null) { check("$label: php -S answered", false, true); continue; }
 		check("$label: Q_WebServer::parseMultipart matches PHP", viaServer($ct, $body), $php);
 		check("$label: Q_WebServer_Compat::parseMultipart matches PHP", viaCompat($ct, $body), $php);
+		foreach (array(1, 7, 8192) as $step) {
+			check("$label: Q_WebServer_Multipart, $step at a time, matches PHP", viaStream($ct, $body, $step), $php);
+		}
 	}
 	// A quoted boundary, as some clients send it.
 	$body = multipartBody($cases['nested keys'], $boundary);
 	$quoted = 'multipart/form-data; boundary="' . $boundary . '"';
 	check('quoted boundary matches PHP', viaServer($quoted, $body), viaPhp($port, $quoted, $body));
+	check('quoted boundary, as a stream', viaStream($quoted, $body, 7), viaPhp($port, $quoted, $body));
+	check('a preamble before the first boundary, as a stream', viaStream($ct, "preamble\r\n" . $body, 7), viaPhp($port, $ct, "preamble\r\n" . $body));
 	proc_terminate($proc);
 	proc_close($proc);
 
@@ -342,6 +380,7 @@ if (!$ref) {
 		Q_Config::$ini['max_file_uploads'] = 2;
 		check('max_file_uploads: Q_WebServer::parseMultipart matches PHP', viaServer($ct, $body), $php);
 		check('max_file_uploads: Q_WebServer_Compat::parseMultipart matches PHP', viaCompat($ct, $body), $php);
+		check('max_file_uploads: Q_WebServer_Multipart matches PHP', viaStream($ct, $body, 7), $php);
 		Q_WebServer::$maxFileUploads = $saved;
 		Q_Config::$ini = array();
 		proc_terminate($proc);

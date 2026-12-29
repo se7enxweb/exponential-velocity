@@ -979,6 +979,14 @@ class Q_WebServer_Pool
 		$this->forgetWorker($index);
 	}
 
+	/** The user this pool's workers run as, when the server gives up root for them; else null. */
+	protected function workerUid()
+	{
+		if (!class_exists('Q_WebServer_RunAs', false)) return null;
+		$plan = $this->identity !== null ? $this->identity['plan'] : Q_WebServer_RunAs::plan();
+		return !empty($plan['switch']) ? (int) $plan['uid'] : null;
+	}
+
 	/**
 	 * In a freshly forked worker or zygote: become this pool's user (the
 	 * server's worker user, or the pool's own), or end the process. Then the
@@ -990,6 +998,7 @@ class Q_WebServer_Pool
 	 */
 	protected function dropToIdentity($what)
 	{
+		if (class_exists('Q_WebServer_Body', false)) Q_WebServer_Body::closeAll();
 		if (!class_exists('Q_WebServer_RunAs', false)) return;
 		if ($this->identity !== null) {
 			Q_WebServer_RunAs::adopt($this->identity['plan']);
@@ -1427,6 +1436,21 @@ class Q_WebServer_Pool
 				$req['body'] = $bytes;
 				unset($bytes);
 			}
+			// Or the file it is in. Opened before anything else: the server
+			// removes it when the request is over, and a script may still be
+			// reading then.
+			Q_WebServer_Body::setInput(null);
+			if (is_array($req) and isset($req['_file'])) {
+				$in = @fopen($req['_file'], 'rb');
+				if (!$in) {
+					self::writeMsg($socket, 500, 'Internal Server Error', array('Content-Type' => 'text/plain; charset=utf-8'));
+					error_log('The file with the request body cannot be read: ' . $req['_file']);
+					if (!$octane) break;
+					continue;
+				}
+				Q_WebServer_Body::setInput($in);
+				unset($in, $req['_file']);
+			}
 			if (is_array($req) and isset($req['_control'])) {
 				// A word from the server about a request that has already
 				// ended here -- the client of a stream left just as it
@@ -1511,6 +1535,10 @@ class Q_WebServer_Pool
 				// Re-init for next request (re-registers file:// wrapper)
 				Q_WebServer_Compat::init();
 			}
+
+			// The file the body was in: the server has removed it, and it keeps
+			// its place on the disk until it is closed here too.
+			Q_WebServer_Body::setInput(null);
 
 			// Static properties: the snapshot captures the clean state the parent
 			// had after preloading. restoreStatics() resets them via
@@ -1794,7 +1822,16 @@ class Q_WebServer_Pool
 		$ct = strtolower($req['headers']['content-type'] ?? '');
 		$origCt = $req['headers']['content-type'] ?? '';
 		$raw = $req['body'] ?? '';
-		if (strpos($ct, 'application/x-www-form-urlencoded') !== false) {
+		$inFile = Q_WebServer_Body::$input;
+		if ($inFile and (strpos($ct, 'application/x-www-form-urlencoded') !== false or strpos($ct, 'application/json') !== false)) {
+			rewind($inFile);
+			$raw = (string) stream_get_contents($inFile);
+			Q_WebServer_Body::setInput($inFile = null);
+		}
+		if ($inFile and strpos($ct, 'multipart/form-data') !== false) {
+			rewind($inFile);
+			\Q_WebServer_Multipart::parse($inFile, $origCt, $_POST, $_FILES);
+		} elseif (strpos($ct, 'application/x-www-form-urlencoded') !== false) {
 			parse_str($raw, $_POST);
 		} elseif (strpos($ct, 'application/json') !== false) {
 			$_POST = json_decode($raw, true) ?: array();
@@ -2794,6 +2831,10 @@ class Q_WebServer_Pool
 			// The body follows the message as the bytes it is ('_raw' says how many).
 			'body'           => '',
 			'_raw'           => strlen((string) ($parsed['body'] ?? '')),
+			// A large one stays in the file it arrived in, and the worker is
+			// told which.
+			'_file'          => (($parsed['_body'] ?? null) instanceof Q_WebServer_Body)
+				? $parsed['_body']->path($this->workerUid()) : null,
 			'scriptFilename' => $scriptPath,
 			'scriptName'     => self::scriptName($scriptPath),
 			// script.php/extra/path: the part after the script, which
@@ -2853,6 +2894,7 @@ class Q_WebServer_Pool
 				'requestUndecodable' => true
 			));
 			$payload['_raw'] = 0;
+			$payload['_file'] = null;
 		}
 
 		// The request is length-prefixed and the parent's end of the socket is
@@ -4602,6 +4644,7 @@ class Q_WebServer_PhpInputStream
 	 */
 	public $context;
 	protected $data = '';
+	protected $inFile = false;   // read from Q_WebServer_Body, not $data
 	protected $pos = 0;
 	protected $path = '';
 
@@ -4615,6 +4658,7 @@ class Q_WebServer_PhpInputStream
 		$this->path = $path;
 		if ($path === 'php://input') {
 			$this->data = $GLOBALS['_Q_RAW_INPUT'] ?? '';
+			$this->inFile = Q_WebServer_Body::$input !== null;
 			$this->pos = 0;
 			return true;
 		}
@@ -4630,7 +4674,7 @@ class Q_WebServer_PhpInputStream
 	function stream_read($count)
 	{
 		if ($this->fallback) return fread($this->fallback, $count);
-		$chunk = substr($this->data, $this->pos, $count);
+		$chunk = $this->inFile ? Q_WebServer_Body::readInput($this->pos, $count) : substr($this->data, $this->pos, $count);
 		$this->pos += strlen($chunk);
 		return $chunk;
 	}
@@ -4647,16 +4691,21 @@ class Q_WebServer_PhpInputStream
 		return $this->pos;
 	}
 
+	protected function length()
+	{
+		return $this->inFile ? Q_WebServer_Body::$inputSize : strlen($this->data);
+	}
+
 	function stream_eof()
 	{
 		if ($this->fallback) return feof($this->fallback);
-		return $this->pos >= strlen($this->data);
+		return $this->pos >= $this->length();
 	}
 
 	function stream_stat()
 	{
 		if ($this->fallback) return fstat($this->fallback);
-		return ['size' => strlen($this->data)];
+		return ['size' => $this->length()];
 	}
 
 	function stream_close()
@@ -4670,7 +4719,7 @@ class Q_WebServer_PhpInputStream
 		switch ($whence) {
 			case SEEK_SET: $this->pos = $offset; break;
 			case SEEK_CUR: $this->pos += $offset; break;
-			case SEEK_END: $this->pos = strlen($this->data) + $offset; break;
+			case SEEK_END: $this->pos = $this->length() + $offset; break;
 		}
 		return true;
 	}

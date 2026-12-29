@@ -33,7 +33,7 @@ class Q_WebServer_PhpInput
 	function stream_read($count)
 	{
 		if ($this->path === 'input') {
-			$chunk = substr(self::$data, $this->pos, $count);
+			$chunk = self::inFile() ? Q_WebServer_Body::readInput($this->pos, $count) : substr(self::$data, $this->pos, $count);
 			$this->pos += strlen($chunk);
 			return $chunk;
 		}
@@ -43,6 +43,17 @@ class Q_WebServer_PhpInput
 			return $chunk;
 		}
 		return false;
+	}
+
+	/** Whether the body is in a file (Q_WebServer_Body) and not in $data. */
+	private static function inFile()
+	{
+		return class_exists('Q_WebServer_Body', false) and Q_WebServer_Body::$input !== null;
+	}
+
+	private static function length()
+	{
+		return self::inFile() ? Q_WebServer_Body::$inputSize : strlen(self::$data);
 	}
 
 	function stream_write($data)
@@ -61,14 +72,14 @@ class Q_WebServer_PhpInput
 
 	function stream_eof()
 	{
-		if ($this->path === 'input') return $this->pos >= strlen(self::$data);
+		if ($this->path === 'input') return $this->pos >= self::length();
 		if ($this->path === 'memory' || $this->path === 'temp') return $this->pos >= strlen($this->memory);
 		return true;
 	}
 
 	function stream_stat() {
 		if ($this->path === 'input') {
-			return array('size' => strlen(self::$data));
+			return array('size' => self::length());
 		}
 		if ($this->path === 'memory' || $this->path === 'temp') {
 			return array('size' => strlen($this->memory));
@@ -76,7 +87,7 @@ class Q_WebServer_PhpInput
 		return array();
 	}
 	function url_stat($path, $flags) {
-		return array('size' => strlen(self::$data));
+		return array('size' => self::length());
 	}
 	function stream_tell() { return $this->pos; }
 	function stream_seek($offset, $whence) {

@@ -13,6 +13,10 @@
  *   4. large bodies over their part of the total get 503, a small one is
  *      still taken.
  *
+ *   5. in a run of its own, with files: a large body is in a file from its
+ *      first megabyte on, the handler is given that file, and it is gone
+ *      afterwards.
+ *
  *   php tests/http2-bodies.php
  */
 
@@ -29,7 +33,7 @@ class Q_Config
 	{
 		$a = func_get_args();
 		$default = array_pop($a);
-		$set = array('Q/webserver/body/totalMemory' => '4M', 'Q/webserver/body/minRate' => '1M',
+		$set = array('Q/webserver/body/totalMemory' => '4M', 'Q/webserver/body/totalDisk' => $GLOBALS['disk'], 'Q/webserver/body/keepFree' => 0, 'Q/webserver/body/minRate' => '1M',
 			'Q/webserver/timeout/read' => 2, 'Q/webserver/timeout/body' => 5);
 		return $set[implode('/', $a)] ?? $default;
 	}
@@ -45,6 +49,7 @@ function check($what, $got, $want)
 	printf("  FAIL  %s\n        got %s, want %s\n", $what, var_export($got, true), var_export($want, true));
 }
 
+$disk = in_array('files', $argv, true) ? '10M' : 0;
 $handled = array();
 $keep = null;     // set: requests are kept as a worker keeps them, unanswered
 
@@ -100,6 +105,38 @@ function answers($out)
 }
 $used = function () { return Q_WebServer_Body::$memoryInUse; };
 $MB = 1048576;
+
+// ── 5 ───────────────────────────────────────────────────────────
+if ($disk) {
+	$keep = array();
+	$conn = connection($out);
+	open($conn, 1, 'POST');
+	$sent = '';
+	for ($i = 0; $i < 5; ++$i) { $sent .= $p = str_repeat(chr(65 + $i), $MB); data($conn, 1, $p, $i === 4); }
+	check('5. five megabytes, none of them in memory', array($used(), Q_WebServer_Body::$diskInUse), array(0, 5 * $MB));
+	$r = $keep[0];
+	$path = $r['_body']->path();
+	check('5. the handler is given the file', array($r['body'], md5_file($path), $r['_body']->size), array('', md5($sent), 5 * $MB));
+	check('5. or the text, if it asks and it fits', array(Q_WebServer_Body::load($r), $r['body']), array(false, ''));
+	open($conn, 3, 'POST', 6 * $MB);
+	check('5. no room for another', answers($out), array(3 => 503));
+	unset($r);
+	$keep = array();
+	check('5. gone afterwards', array(is_file($path), Q_WebServer_Body::$diskInUse), array(false, 0));
+	open($conn, 5, 'POST');
+	data($conn, 5, str_repeat('x', 2 * $MB), true);
+	$r = $keep[0];
+	$path = $r['_body']->path();
+	check('5. as text: the file is gone, the memory counted', array(Q_WebServer_Body::load($r), strlen($r['body']), is_file($path), $used()), array(true, 2 * $MB, false, 2 * $MB));
+	unset($r);
+	$keep = array();
+	open($conn, 7, 'POST');
+	data($conn, 7, str_repeat('x', 3 * $MB));
+	unset($conn);
+	check('5. a connection that closes takes its file along', array(Q_WebServer_Body::$diskInUse, $used()), array(0, 0));
+	printf("  %d passed, %d failed\n", $pass, $fail);
+	exit($fail ? 1 : 0);
+}
 
 // ── 1 ───────────────────────────────────────────────────────────
 $inner = "GET /inner.txt HTTP/1.1\r\nHost: t\r\n\r\n";
@@ -180,5 +217,7 @@ check('4. one that could never fit', answers($out2), array(5 => 413));
 unset($conn, $conn2);
 check('4. nothing is held at the end', $used(), 0);
 
+passthru(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__FILE__) . ' files', $rc);
+check('5. with files', $rc, 0);
 printf("  %d passed, %d failed\n", $pass, $fail);
 exit($fail ? 1 : 0);
