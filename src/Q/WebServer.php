@@ -109,6 +109,53 @@ class Q_WebServer
 	}
 
 	/**
+	 * Send (part of) an answer to an HTTP/1.1 client.
+	 *
+	 * The process that serves every connection must not wait for one of them:
+	 * there, what the client does not take at once is sent as it reads
+	 * (Q_WebServer_Outbox). Any other process has only this client, and waits.
+	 *
+	 * @method send
+	 * @static
+	 * @param {resource} $client
+	 * @param {string} $data
+	 * @return {boolean} false when the client is gone
+	 */
+	static function send($client, $data)
+	{
+		return Q_WebServer_Outbox::active() ? Q_WebServer_Outbox::send($client, $data)
+			: self::writeAll($client, $data);
+	}
+
+	/**
+	 * Send the first $size bytes of a file to an HTTP/1.1 client, as send() does.
+	 * @method sendFile
+	 * @static
+	 * @param {resource} $client
+	 * @param {string} $path
+	 * @param {integer} $size
+	 * @return {boolean} false when not all of it could be sent
+	 */
+	static function sendFile($client, $path, $size)
+	{
+		$file = @fopen($path, 'rb');
+		if (!$file) {
+			// The length is with the client already; only the end of the
+			// connection can still say that nothing comes.
+			if (Q_WebServer_Outbox::active()) Q_WebServer_Outbox::close($client);
+			return false;
+		}
+		if (Q_WebServer_Outbox::active()) return Q_WebServer_Outbox::sendFile($client, $file, $size);
+		while ($size > 0) {
+			$data = fread($file, min(65536, $size));
+			if ($data === false or $data === '' or !self::writeAll($client, $data)) break;
+			$size -= strlen($data);
+		}
+		fclose($file);
+		return $size <= 0;
+	}
+
+	/**
 	 * Add a request's headers to $vars under the names CGI gives them:
 	 * HTTP_ and the name in upper case, "-" as "_" (RFC 3875, 4.1.18).
 	 *
@@ -2175,12 +2222,13 @@ class Q_WebServer
 		while (true) {
 			self::closeDrainedClients();
 			// A php-cgi request's connection is no longer among the clients.
-			if ((empty(self::$clients) and !self::$cgiPids) or microtime(true) >= $deadline) break;
+			if ((empty(self::$clients) and !self::$cgiPids and !Q_WebServer_Outbox::busy()) or microtime(true) >= $deadline) break;
 			Q_Evented::tick(0.1); // process pending I/O briefly
 		}
 		foreach (array_keys(self::$cgiPids) as $pid) @posix_kill(-$pid, SIGKILL);
 
 		// 3. Force-close remaining connections
+		Q_WebServer_Outbox::dropAll();
 		foreach (self::$timeoutWatchers as $id) Q_Evented::cancel($id);
 		self::$timeoutWatchers = array();
 		foreach (self::$clientWatchers as $id) Q_Evented::cancel($id);
@@ -2671,6 +2719,7 @@ class Q_WebServer
 			});
 		}
 
+		Q_WebServer_Outbox::begin();
 		Q_Evented::run();
 	}
 
@@ -2681,7 +2730,7 @@ class Q_WebServer
 		// Max connections check (cached)
 		static $maxConn = null;
 		if ($maxConn === null) $maxConn = Q_Config::get('Q', 'webserver', 'maxConnections', 1024);
-		if (count(self::$clients) >= $maxConn) {
+		if (count(self::$clients) + Q_WebServer_Outbox::closing(self::$clients) >= $maxConn) {
 			$reject = @stream_socket_accept($socket, 0);
 			if ($reject) {
 				@fwrite($reject, "HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
@@ -2726,9 +2775,9 @@ class Q_WebServer
 
 		// Rate limit check
 		if (!self::checkRateLimit($ip)) {
-			self::writeAll($client, "HTTP/1.1 429 Too Many Requests\r\n"
+			self::send($client, "HTTP/1.1 429 Too Many Requests\r\n"
 				. "Retry-After: 60\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
-			if (is_resource($client)) @fclose($client);
+			Q_WebServer_Outbox::close($client);
 			unset(self::$clients[$key], self::$buffers[$key], self::$keepAliveCount[$key],
 				self::$clientInfo[$key]);
 			return;
@@ -3039,6 +3088,9 @@ class Q_WebServer
 			self::drainClient($key);
 			return;
 		}
+
+		// Its last answer first. Reading goes on once the client has all of it.
+		if (Q_WebServer_Outbox::waits($key)) return;
 
 		self::$clientState[$key] = 'reading';
 
@@ -3388,6 +3440,23 @@ class Q_WebServer
 			// Keep leftover data for pipelined requests
 			$leftover = strlen($buf) > $consumed ? substr($buf, $consumed) : '';
 			self::$buffers[$key] = $leftover;
+
+			if (Q_WebServer_Outbox::waits($key)) {
+				// The answer is still on its way. The connection is idle, and
+				// its next request read, when the client has all of it.
+				if (isset(self::$clientWatchers[$key])) Q_Evented::cancel(self::$clientWatchers[$key]);
+				unset(self::$clientWatchers[$key]);
+				Q_WebServer_Outbox::then($client, function () use ($key, $client, $keepAliveTimeout) {
+					if (!isset(Q_WebServer::$clients[$key])) return;
+					Q_WebServer::$clientWatchers[$key] = Q_Evented::onReadable($client,
+						function ($c) { Q_WebServer::onClientData($c); });
+					self::$timeoutWatchers[$key] = Q_Evented::delay($keepAliveTimeout,
+						function () use ($key) { Q_WebServer::closeClient($key); });
+					self::$timerKind[$key] = 'keepalive';
+					Q_WebServer::readMore($client);
+				});
+				return;
+			}
 
 			// Set idle timeout — close if no new request arrives
 			self::$timeoutWatchers[$key] = Q_Evented::delay(
@@ -5799,7 +5868,7 @@ WORKER;
 			if (preg_match('/[\r\n]/', (string) $pair[0] . (string) $pair[1])) continue;
 			$out .= $pair[0] . ': ' . $pair[1] . "\r\n";
 		}
-		self::writeAll($client, $out . "\r\n" . $body);
+		self::send($client, $out . "\r\n" . $body);
 
 		self::$lastStatus = $status;
 		return false;
@@ -5888,9 +5957,9 @@ WORKER;
 			self::$lastStatus = 200;
 			self::$lastBytes = $cached['bodyLen'];
 			if ($method === 'HEAD') {
-				self::writeAll($client, $cached['head'][$connKey]);
+				self::send($client, $cached['head'][$connKey]);
 			} else {
-				self::writeAll($client, $cached['full'][$connKey]);
+				self::send($client, $cached['full'][$connKey]);
 			}
 			return;
 		}
@@ -5961,7 +6030,7 @@ WORKER;
 			if ($method === 'HEAD') {
 				self::$lastStatus = 200;
 				self::$lastBytes = $size;
-				self::writeAll($client, "HTTP/1.1 200 OK\r\n" . $baseHeaders
+				self::send($client, "HTTP/1.1 200 OK\r\n" . $baseHeaders
 					. "Content-Length: $size\r\n"
 					. "Connection: " . ($keepAlive ? 'keep-alive' : 'close') . "\r\n\r\n");
 				return;
@@ -6016,7 +6085,9 @@ WORKER;
 				. "Connection: $connHeader\r\n\r\n";
 			self::$lastStatus = 200;
 			self::$lastBytes = $preComp['size'];
-			self::writeAll($client, $method === 'HEAD' ? $out : $out . file_get_contents($preComp['path']));
+			if (self::send($client, $out) and $method !== 'HEAD') {
+				self::sendFile($client, $preComp['path'], $preComp['size']);
+			}
 			return;
 		}
 
@@ -6060,13 +6131,23 @@ WORKER;
 						. "Connection: $connHeader\r\n\r\n";
 					self::$lastStatus = 200;
 					self::$lastBytes = strlen($body);
-					self::writeAll($client, $method === 'HEAD' ? $out : $out . $body);
+					self::send($client, $method === 'HEAD' ? $out : $out . $body);
 					return;
 				}
 			}
 		}
 
 		// ── Uncompressed — serve and cache ──
+		if ($size > self::$fileCacheMaxFile) {
+			// Never kept in memory, so not read into it either.
+			self::$lastStatus = 200;
+			self::$lastBytes = $size;
+			if (self::send($client, "HTTP/1.1 200 OK\r\n" . $baseHeaders
+				. "Content-Length: $size\r\nConnection: $connHeader\r\n\r\n") and $method !== 'HEAD') {
+				self::sendFile($client, $fsPath, $size);
+			}
+			return;
+		}
 		$body = (isset($raw) && is_string($raw)) ? $raw : file_get_contents($fsPath);
 		$kaHead = "HTTP/1.1 200 OK\r\n" . $baseHeaders
 			. "Content-Length: $size\r\nConnection: keep-alive\r\n\r\n";
@@ -6076,7 +6157,7 @@ WORKER;
 		self::$lastStatus = 200;
 		self::$lastBytes = $size;
 		$headStr = $keepAlive ? $kaHead : $clHead;
-		self::writeAll($client, $method === 'HEAD' ? $headStr : $headStr . $body);
+		self::send($client, $method === 'HEAD' ? $headStr : $headStr . $body);
 
 		// Cache if small enough, making room by evicting the least recently
 		// used. The test used to be "fits in what is left", which refused every
@@ -7474,6 +7555,8 @@ WORKER;
 		self::$clients = array();
 		self::$buffers = array();
 
+		$closed += Q_WebServer_Outbox::release();
+
 		// HTTP/2 connections wrap a client socket of their own.
 		foreach (self::$http2 as $key => $conn) {
 			if (is_object($conn) and isset($conn->socket) and is_resource($conn->socket)) {
@@ -7642,7 +7725,7 @@ WORKER;
 		);
 		// A HEAD gets the headers a GET would, Content-Length included, and
 		// no body.
-		self::writeAll($client, $out . "\r\n" . ($headOnly ? '' : $body));
+		self::send($client, $out . "\r\n" . ($headOnly ? '' : $body));
 	}
 
 	/**
@@ -8140,7 +8223,7 @@ WORKER;
 	static function sendRedirect($client, $loc, $permanent = false) {
 		$code = $permanent ? 301 : 302;
 		$text = $permanent ? 'Moved Permanently' : 'Found';
-		self::writeAll($client, "HTTP/1.1 $code $text\r\nLocation: $loc\r\n"
+		self::send($client, "HTTP/1.1 $code $text\r\nLocation: $loc\r\n"
 			. Q_WebServer_ResponseHeaders::serverLines($client, array('location'))
 			. "Content-Length: 0\r\nConnection: close\r\n\r\n");
 		self::$lastStatus = $code;
@@ -8148,7 +8231,7 @@ WORKER;
 
 	private static function sendNotModified($client, $etag, $mtime, $keepAlive = false) {
 		$conn = $keepAlive ? 'keep-alive' : 'close';
-		self::writeAll($client, "HTTP/1.1 304 Not Modified\r\nETag: $etag\r\n"
+		self::send($client, "HTTP/1.1 304 Not Modified\r\nETag: $etag\r\n"
 			. "Last-Modified: " . gmdate('D, d M Y H:i:s', $mtime) . " GMT\r\n"
 			. "Cache-Control: " . self::staticCacheControl() . "\r\n"
 			. Q_WebServer_ResponseHeaders::serverLines($client, array('etag', 'last-modified', 'cache-control'))
@@ -8590,7 +8673,7 @@ WORKER;
 			unset(self::$timeoutWatchers[$key]);
 		}
 		if (isset(self::$clients[$key])) {
-			if (is_resource(self::$clients[$key])) @fclose(self::$clients[$key]);
+			Q_WebServer_Outbox::close(self::$clients[$key]);
 			unset(self::$clients[$key]);
 		}
 		unset(self::$buffers[$key], self::$clientInfo[$key],

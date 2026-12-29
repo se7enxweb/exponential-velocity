@@ -104,6 +104,12 @@ Read these before you upgrade. The first three concern servers that run scripts 
 
 ### Fixed
 
+- **A client that reads slowly no longer holds up the others.** Over HTTP/1.1 the server waited until such a client had
+  taken an answer, once the answer was larger than what its connection takes at once (from a few hundred KB, depending on
+  the system). Now the rest waits for that client alone, for scripts' answers, files and the server's own pages, over
+  HTTP and HTTPS. Of one answer at most 4 MB wait in memory, of all together at most 64 MB or an eighth of
+  `memory_limit`; the rest waits in temporary files. A client that takes nothing for 60 seconds
+  (`Q.webserver.timeout.send`, new) is let go.
 - **Large uploads need far less memory and hold up other requests less.** A body is handed to the worker as it is, not
   as escaped text, and is not copied again with every piece that arrives. Many at once are answered 503 instead of
   taking the server past its memory limit. A quarter of the total is kept for small bodies, so a form is taken while

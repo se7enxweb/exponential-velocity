@@ -2699,7 +2699,7 @@ class Q_WebServer_Pool
 		$client = $entry[0];
 		if (is_resource($client)) {
 			if (method_exists('Q_WebServer', 'closeClient')) Q_WebServer::closeClient((int) $client);
-			if (is_resource($client)) @fclose($client);
+			Q_WebServer_Outbox::close($client);
 		}
 		if (is_array($entry[1] ?? null) and method_exists('Q_WebServer', 'recordCompleted')) {
 			try {
@@ -2731,7 +2731,7 @@ class Q_WebServer_Pool
 			Q_WebServer::sendResponse($client, 503, Q_WebServer::renderErrorPage(503),
 				'text/html; charset=utf-8', $headers + array('Connection' => 'close'), self::isHead($parsed));
 			Q_WebServer::closeClient((int) $client);
-			if (is_resource($client)) @fclose($client);
+			Q_WebServer_Outbox::close($client);
 		}
 		if (method_exists('Q_WebServer', 'recordCompleted')) {
 			try { Q_WebServer::recordCompleted($parsed, 503, 0, 0, true); } catch (\Throwable $e) {}
@@ -2922,7 +2922,7 @@ class Q_WebServer_Pool
 			} elseif (is_resource($client)) {
 				Q_WebServer::sendResponse($client, 502, Q_WebServer::renderErrorPage(502), 'text/html; charset=utf-8',
 					array(), self::isHead($parsed));
-				if (is_resource($client)) @fclose($client);
+				Q_WebServer_Outbox::close($client);
 			}
 			$this->recycle($index, true);
 		}
@@ -3231,7 +3231,7 @@ class Q_WebServer_Pool
 				} elseif (is_resource($c)) {
 					Q_WebServer::sendResponse($c, 502, Q_WebServer::renderErrorPage(502), 'text/html; charset=utf-8',
 						array(), self::isHead($parsed));
-					if (is_resource($c)) @fclose($c);
+					Q_WebServer_Outbox::close($c);
 				}
 			}
 		} elseif (isset($this->workerClients[$index])) {
@@ -3249,7 +3249,7 @@ class Q_WebServer_Pool
 				// give; closed without a word, the visitor saw a broken page.
 				Q_WebServer::sendResponse($c, 502, Q_WebServer::renderErrorPage(502), 'text/html; charset=utf-8',
 					array(), self::isHead($this->workerRequests[$index] ?? array()));
-				if (is_resource($c)) @fclose($c);
+				Q_WebServer_Outbox::close($c);
 			}
 		}
 
@@ -3436,7 +3436,7 @@ class Q_WebServer_Pool
 			Q_WebServer::sendResponse($client, 503, $body, $headers['Content-Type'],
 				array('Retry-After' => '5', 'Cache-Control' => 'no-store', 'Connection' => 'close'),
 				self::isHead($parsed));
-			if (is_resource($client)) @fclose($client);
+			Q_WebServer_Outbox::close($client);
 		}
 	}
 
@@ -4145,7 +4145,7 @@ class Q_WebServer_Pool
 			} elseif ($client and is_resource($client)) {
 				Q_WebServer::sendResponse($client, 504, $body, 'text/html; charset=utf-8', array(), self::isHead($parsed));
 				Q_WebServer::closeClient((int) $client);
-				if (is_resource($client)) @fclose($client);
+				Q_WebServer_Outbox::close($client);
 			}
 			unset($this->workerClients[$index], $this->workerResponders[$index]);
 			// Still busy, so nothing is dispatched to it while it dies.
