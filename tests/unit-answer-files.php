@@ -68,7 +68,7 @@ file_put_contents("$root/none.php", '<?php http_response_code((int) $_GET["s"]);
 $tls = rh_free_port();
 $GLOBALS['rh_extra_args'] = array('--https-port=' . $tls);
 $config = array('Q' => array('webserver' => array(
-	'body' => array('dir' => $dir, 'keepFree' => '16M'), 'timeout' => array('send' => 2),
+	'body' => array('dir' => $dir, 'keepFree' => '16M'), 'timeout' => array('send' => 6),
 	'cgi' => array('patterns' => array('cgi-*'), 'binary' => $cgi, 'timeout' => 3),
 	'freshProcess' => array('scripts' => array('/fresh.php'), 'binary' => $cgi),
 ), 'web' => array('http2' => array('enabled' => true))));
@@ -194,8 +194,13 @@ check('B. no file is left', files(), 0);
 
 // ── C ───────────────────────────────────────────────────────────
 $slow = array();
+$ended = function () { return substr_count(rh_log('answer-files'), 'GET /get.php?n=0&how=readfile ('); };
+$were = $ended();
 for ($i = 0; $i < 6; ++$i) $slow[$i] = ask($port, '/get.php?n=0&how=readfile');
-usleep(1500000);
+// Until all six scripts have ended: while they write, two for each worker,
+// a page waits for them on any disk. What must not hold up a page is the
+// clients that do not read.
+for ($i = 0; $i < 100 and $ended() - $were < 6; ++$i) usleep(50000);
 $t = microtime(true);
 $r = get($port, '/ok.php');
 check('C. six that read nothing yet, three workers: a page is answered', array(ctype_digit($r[1]), microtime(true) - $t < 1), array(true, true));
@@ -221,10 +226,10 @@ for ($i = 0; !feof($c); ++$i) { $raw .= (string) fread($c, 8192); if ($i % 40 ==
 fclose($c);
 check('C. slowly over TLS, HTTP/1.1', md5((string) substr($raw, strpos($raw, "\r\n\r\n") + 4)), md5((string) file_get_contents("$base/big", false, null, 0, 30 * $MB)));
 unset($raw);
-sleep(4);
+sleep(9);
 $cut = 0;
 for ($i = 1; $i < 6; ++$i) { $n = strlen((string) stream_get_contents($slow[$i])); if ($n < 100 * $MB) ++$cut; fclose($slow[$i]); }
-check('C. those that took nothing for two seconds were let go of', $cut, 5);
+check('C. those that took nothing for six seconds were let go of', $cut, 5);
 
 // ── D ───────────────────────────────────────────────────────────
 $s = ask($port, '/get.php?n=0&how=readfile');
