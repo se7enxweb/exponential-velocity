@@ -68,6 +68,19 @@ eval('class T {
 	}
 ' . $m[0] . ' }');
 
+// Connections only kept for an answer on its way are the queue's (the real one).
+class Q_Evented {
+	static function onWritable() { return 'w'; }
+	static function delay() { return 't'; }
+	static function cancel() {}
+}
+class Q_Config { static function get() { $a = func_get_args(); return end($a); } }
+class Q_WebServer {
+	static function releaseInherited($s) { return T::releaseInherited($s); }
+	static function closeClient() {}
+}
+require __DIR__ . '/../src/Q/WebServer/Outbox.php';
+
 /** A throwaway pair; returns one end, keeping the other alive in $keep. */
 function apair(&$keep)
 {
@@ -131,6 +144,15 @@ fclose($stale);
 T::seed(null, null, null, array(1 => $stale), array());
 check('an already-closed handle is not double-closed',
 	T::closeInheritedDescriptors(), 0);
+
+// ── A client that has yet to take its answer ─────────────────────────────
+$slow = apair($keep);
+Q_WebServer_Outbox::begin();
+Q_WebServer_Outbox::send($slow, str_repeat('x', 3000000));
+Q_WebServer_Outbox::close($slow);
+check('it is open for as long as its answer waits', array(is_resource($slow), Q_WebServer_Outbox::busy()), array(true, true));
+check('...and is not the worker\'s to hold', array(T::closeInheritedDescriptors(), is_resource($slow),
+	Q_WebServer_Outbox::busy(), Q_WebServer_Outbox::active()), array(1, false, false, false));
 
 foreach ($keep as $k) { if (is_resource($k)) fclose($k); }
 
