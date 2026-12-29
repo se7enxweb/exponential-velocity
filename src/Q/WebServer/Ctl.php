@@ -391,9 +391,13 @@ class Q_WebServer_Ctl
 	{
 		$ok = true; $lines = array();
 		foreach ($files as $f) {
-			$good = is_array(json_decode((string) @file_get_contents($f), true));
+			$data = json_decode((string) @file_get_contents($f), true);
+			$problems = is_array($data)
+				? Q_WebServer_HostRules::publicPathProblems($data['Q']['webserver']['hosts'] ?? array()) : array();
+			$good = is_array($data) && !$problems;
 			$ok = $ok && $good;
 			$lines[] = ($good ? 'OK   ' : 'BAD  ') . $f;
+			foreach ($problems as $problem) $lines[] = '     ' . $problem;
 		}
 		return array($ok, $lines);
 	}

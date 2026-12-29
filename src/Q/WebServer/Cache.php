@@ -616,8 +616,8 @@ class Q_WebServer_Cache
 
 	/**
 	 * Start a new generation when the lists that decide what may be answered
-	 * at all -- Q.webserver.scripts, Q.webserver.frontControllers and
-	 * Q.web.static.paths -- differ from those the stored entries were made
+	 * at all -- Q.webserver.scripts, Q.webserver.frontControllers,
+	 * Q.web.static.paths and the hosts' publicPaths -- differ from those the stored entries were made
 	 * under. An entry only exists because a request once passed those checks,
 	 * and a lookup comes before them; without this, a script's cached page
 	 * or a file's stored copy would still be answered after the lists stop
@@ -637,13 +637,23 @@ class Q_WebServer_Cache
 			Q_Config::get('Q', 'webserver', 'frontControllers', null),
 			Q_Config::get('Q', 'web', 'static', 'paths', null),
 		);
+		$none = array_fill(0, count($lists), null);
+		$ofHosts = array();
+		foreach ((array) Q_Config::get('Q', 'webserver', 'hosts', array()) as $name => $hc) {
+			if (is_array($hc) and isset($hc['publicPaths'])) $ofHosts[$name] = $hc['publicPaths'];
+		}
+		// Only when there is one: without any, the fingerprint stays the one stored before.
+		if ($ofHosts) {
+			ksort($ofHosts);
+			$lists[] = $ofHosts;
+		}
 		$now = md5(json_encode($lists));
 		$file = self::$dir . DIRECTORY_SEPARATOR . '.access-lists';
 		$before = @file_get_contents($file);
 		if ($before === $now) return false;
 		// No record yet and no lists: nothing was ever narrowed, keep the cache.
 		$bumped = false;
-		if ($before !== false or $lists !== array(null, null, null)) {
+		if ($before !== false or $lists !== $none) {
 			$bumped = self::bumpGeneration();
 		}
 		@file_put_contents($file, $now, LOCK_EX);

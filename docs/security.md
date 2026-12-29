@@ -106,7 +106,8 @@ Some paths are refused with 403 whatever is on disk (`Q_WebServer::isBlocked()`)
 Files with an extension the server does not serve are refused too; `.log` is
 not one it serves (see [static-files.md](static-files.md)). Two lists narrow
 things further: `Q.webserver.scripts` names the only scripts that may run when
-asked for by name, and `Q.web.static.paths` the only paths served as files;
+asked for by name, and `Q.web.static.paths` (for one site `publicPaths`) the
+only paths served as files;
 anything else goes to the front controller as though the file were not there
 (see [routing.md](routing.md#priority)).
 

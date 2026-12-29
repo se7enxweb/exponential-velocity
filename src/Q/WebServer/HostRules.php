@@ -14,6 +14,7 @@
  *     "root": "/var/www/example/httpdocs",
  *     "index": ["index.php", "index.html"],
  *     "indexDirs": [ { "dir": "shop/", "index": ["index.html"] } ],
+ *     "publicPaths": ["^/design/", "^/favicon\\.ico$"],
  *     "access": {
  *       "deny": [ { "dir": "attachments/" },
  *                 { "dir": "", "files": ".user.ini" },
@@ -37,6 +38,10 @@
  * internal rewrite follows. A rewrite to another path is run through the rules again (at most
  * ten times), as Apache does with per-directory rules. A user file that
  * cannot be read is never taken as "no password": the request gets 500.
+ *
+ * "publicPaths", when set, is the whole list of what is sent as a file: a file whose path (after the rules)
+ * matches none of its patterns is treated as though it were not there, so the request goes to the front
+ * controller. It opens nothing that "access", a rule or the server refuses (Q_WebServer::servedAsFile()).
  *
  * Password formats: bcrypt ($2y$, $2a$, $2b$), Apache MD5 ($apr1$), {SHA},
  * and crypt(); plain text is refused.
@@ -87,6 +92,55 @@ class Q_WebServer_HostRules
 		return $n;
 	}
 
+	/** @var array|null what apply() found for this request: the host's publicPaths, or null for no list */
+	private static $public = null;
+
+	/** Whether the request apply() saw last is for a site with a list of public paths ("publicPaths"). */
+	static function hasPublicPaths()
+	{
+		return self::$public !== null;
+	}
+
+	/**
+	 * Whether that list has $path, the path as the site's rules left it, decoded and without dot segments.
+	 * @method isPublicPath
+	 * @static
+	 * @param {string} $path
+	 * @return {boolean}
+	 */
+	static function isPublicPath($path)
+	{
+		return self::$public === null or Q_WebServer::matchesAny(self::$public, $path);
+	}
+
+	/**
+	 * What is wrong with the hosts' "publicPaths", one sentence each: something that is no list, or an entry that
+	 * is no valid pattern. The server does not start with one (sbin/qbixserver.php), and configtest names it.
+	 * @method publicPathProblems
+	 * @static
+	 * @param {array|null} $hosts Q.webserver.hosts; null for the configuration in use
+	 * @return {array}
+	 */
+	static function publicPathProblems($hosts = null)
+	{
+		if ($hosts === null) $hosts = Q_Config::get('Q', 'webserver', 'hosts', array());
+		$out = array();
+		foreach (is_array($hosts) ? $hosts : array() as $name => $hc) {
+			if (!is_array($hc) or !isset($hc['publicPaths'])) continue;
+			$key = "Q.webserver.hosts.$name.publicPaths";
+			$list = $hc['publicPaths'];
+			if (!is_array($list) or array_values($list) !== $list) {
+				$out[] = "$key must be a list of patterns";
+				continue;
+			}
+			foreach ($list as $pattern) {
+				if (is_string($pattern) and $pattern !== '' and @preg_match(Q_WebServer::ensureRegex($pattern), '/') !== false) continue;
+				$out[] = "$key: not a valid pattern: " . json_encode($pattern, JSON_UNESCAPED_SLASHES);
+			}
+		}
+		return $out;
+	}
+
 	/**
 	 * The name of the Q.webserver.hosts entry that answers $host: the host's own entry, or else the most specific
 	 * wildcard entry above it ("*.example.com" for "shop.example.com" and "a.b.example.com", as Apache's
@@ -129,11 +183,13 @@ class Q_WebServer_HostRules
 		self::$asIs = false;
 		self::$forcedType = null;
 		self::$signedIn = null;
+		self::$public = null;
 		self::$headers = (array) ($parsed['headers'] ?? array());
 		$host = self::hostName($parsed['headers']['host'] ?? '');
 		$name = self::entryName($host);
 		$hc = $name === null ? null : Q_Config::get('Q', 'webserver', 'hosts', $name, null);
 		self::$current = is_array($hc) ? $hc : null;
+		if (isset($hc['publicPaths'])) self::$public = (array) $hc['publicPaths'];
 		// What the client asked for, before any rule rewrites 'path': the response cache keys by it.
 		if (!isset($parsed['_askedPath'])) $parsed['_askedPath'] = (string) ($parsed['path'] ?? '/');
 		// A host without an entry has no rules of its own, but what it is served from may be another host's site.
@@ -256,10 +312,10 @@ class Q_WebServer_HostRules
 		if (self::$guarded === null) {
 			self::$guarded = array();
 			foreach ((array) Q_Config::get('Q', 'webserver', 'hosts', array()) as $hc) {
-				if (!is_array($hc) or empty($hc['access'])) continue;
+				if (!is_array($hc) or (empty($hc['access']) and !isset($hc['publicPaths']))) continue;
 				$root = @realpath(!empty($hc['root']) ? (string) $hc['root'] : $default);
 				if ($root === false) continue;
-				self::$guarded[md5($root . serialize($hc['access']))] = array(self::slashes($root), $hc);
+				self::$guarded[md5($root . serialize(array($hc['access'] ?? null, $hc['publicPaths'] ?? null)))] = array(self::slashes($root), $hc);
 			}
 		}
 		if (!self::$guarded) return null;
@@ -277,8 +333,17 @@ class Q_WebServer_HostRules
 		$real = @realpath($named);
 		if ($real !== false and self::slashes($real) !== rtrim($named, '/')) $files[] = self::slashes($real);
 		foreach (self::$guarded as list($guard, $hc)) {
+			$judged = !isset($hc['publicPaths']);
 			foreach ($files as $file) {
 				if (!self::under($file, $guard)) continue;
+				// Its list of what is sent as a file, for the first name the file has in that site.
+				if (!$judged) {
+					$judged = true;
+					$in = self::relPath(substr($file, strlen($guard)));
+					if ($in === null or !Q_WebServer::matchesAny((array) $hc['publicPaths'], '/' . $in)) {
+						self::$public = array();
+					}
+				}
 				$rel = self::relPath(substr($file, strlen($guard)));
 				$a = $rel === null ? self::answer(400, 'Bad Request') : self::access($hc, $rel, $parsed);
 				if ($a !== null) return $a;

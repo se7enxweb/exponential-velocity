@@ -1826,6 +1826,10 @@ class Q_WebServer
 	 * are resolved first, so /design/x/stylesheets/../../../var/private.pdf
 	 * is judged as /var/private.pdf and not as a stylesheet.
 	 *
+	 * A host's own list (Q.webserver.hosts.<host>.publicPaths) is asked as
+	 * well, for the host whose rules were applied to this request
+	 * (Q_WebServer_HostRules::apply()); where both are set, both must match.
+	 *
 	 * @method servedAsFile
 	 * @static
 	 * @param {string} $path The decoded request path
@@ -1834,7 +1838,8 @@ class Q_WebServer
 	static function servedAsFile($path)
 	{
 		$patterns = Q_Config::get('Q', 'web', 'static', 'paths', null);
-		if (!is_array($patterns)) return true;
+		$ofHost = Q_WebServer_HostRules::hasPublicPaths();
+		if (!is_array($patterns) and !$ofHost) return true;
 
 		$segments = array();
 		foreach (explode('/', str_replace('\\', '/', (string) $path)) as $segment) {
@@ -1847,8 +1852,23 @@ class Q_WebServer
 			$segments[] = $segment;
 		}
 		$relative = '/' . implode('/', $segments);
+		if ($ofHost and !Q_WebServer_HostRules::isPublicPath($relative)) return false;
+		return !is_array($patterns) or self::matchesAny($patterns, $relative);
+	}
+
+	/**
+	 * Whether one of a list of patterns (ensureRegex()) matches a path. One
+	 * that is no valid pattern matches nothing.
+	 * @method matchesAny
+	 * @static
+	 * @param {array} $patterns
+	 * @param {string} $path
+	 * @return {boolean}
+	 */
+	static function matchesAny(array $patterns, $path)
+	{
 		foreach ($patterns as $pattern) {
-			if (@preg_match(self::ensureRegex((string) $pattern), $relative)) return true;
+			if (is_string($pattern) and @preg_match(self::ensureRegex($pattern), $path)) return true;
 		}
 		return false;
 	}
@@ -2720,7 +2740,15 @@ class Q_WebServer
 						$data = @json_decode(file_get_contents($cf), true);
 						if ($data && is_array($data)) {
 							Q_Config::merge($data);
-							if (class_exists('Q_WebServer_HostRules')) Q_WebServer_HostRules::resolveAliases();
+							if (class_exists('Q_WebServer_HostRules')) {
+								// A server that runs is not stopped for it: such a pattern matches nothing.
+								foreach (Q_WebServer_HostRules::publicPathProblems() as $problem) {
+									fwrite(STDERR, date('H:i:s') . " $problem\n");
+								}
+								Q_WebServer_HostRules::resolveAliases();
+							}
+							// What a narrower list no longer sends is not answered from the cache either.
+							Q_WebServer_Cache::forgetOnAccessListChange();
 							fwrite(STDERR, date('H:i:s') . " config reloaded: $cf\n");
 						}
 					}

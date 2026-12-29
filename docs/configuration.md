@@ -112,6 +112,7 @@ Create `config/server.json` next to your `web/` directory, or pass `--config=pat
 | `webserver.upstreamTimeout` | 300 | Seconds an upstream may take before it starts answering (then 504) |
 | `webserver.hostFallback` | (none) | Hands a failing host back to the server that served it before. See [host-fallback.md](host-fallback.md) |
 | `webserver.hosts.<host>.access`, `.rewrite`, `.errorDocuments` ... | (none) | What a site's `.htaccess` does: access control, rewrite rules, error documents. See [multiuser.md](multiuser.md#access-control-and-url-rules-per-host-what-a-sites-htaccess-does) |
+| `webserver.hosts.<host>.publicPaths` | (all) | One site's own list of what is sent as a file: patterns, as in `web.static.paths`. Any other file goes to the site's front controller. See [static-files.md](static-files.md#a-sites-own-list-publicpaths) |
 | `webserver.followSymlinks` | `false` | Serve and run files reached through a symbolic link that leads out of the document root |
 | `web.static.roots` | `[]` | More directories a static path (one `web.static.paths` serves as a file) is looked for in when it is not under the document root: `"/mnt/shared"` or `{"dir": "/mnt/shared", "match": "^/var/storage/"}`. For a cluster's shared storage. See [static-files.md](static-files.md#a-clusters-shared-files-qwebstaticroots) |
 | `webserver.watchdog` | `false` | Restart the server after a crash; `--watchdog`. See [running.md](running.md#watchdog) |
@@ -350,7 +351,8 @@ path matches one of the patterns is sent as it is -- the `- [L]` rules of
 such an `.htaccess`. Any other goes to the front controller, so an upload the
 application hands out through a script that checks who is asking cannot be
 fetched past it by its path. The path is judged after its dot segments are
-resolved.
+resolved. A server with several sites gives each its own list with
+[`publicPaths`](static-files.md#a-sites-own-list-publicpaths).
 
 `frontControllers` is how a rule such as `RewriteRule ^api/ index_rest.php`
 is said to the server. A pooled worker runs the script the server hands it

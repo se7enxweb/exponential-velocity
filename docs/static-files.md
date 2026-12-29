@@ -17,6 +17,25 @@ Recently served files are held in an in-memory response cache keyed by path and 
 
 Unset, every file with an allowed extension may be sent as it is. Set to a list of patterns on the request path (`"^/design/[^/]+/stylesheets/"`), only a path one of them matches is served as a file; any other request goes to the front controller as though the file were not there, the way an `.htaccess` that sends everything but its asset directories to `index.php` behaves. This keeps protected uploads in the document root behind the script that checks who is asking. Dot segments are resolved before matching.
 
+### A site's own list (`publicPaths`)
+
+`Q.webserver.hosts.<host>.publicPaths` is the same for one site of a server:
+
+```json
+"Q": { "webserver": { "hosts": { "example.com": {
+    "root": "/var/www/example/web",
+    "publicPaths": ["^/design/", "^/favicon\\.ico$"]
+} } } }
+```
+
+- **Without it nothing changes.** With it, a file is sent only when its path matches one of the patterns; a request for any other file goes to the site's front controller, as though the file were not there. An empty list sends no file at all.
+- **The path that is judged** is the one the site's own rules (`rewrite`, `index`) have left, decoded, with its leading slash and without dot segments. Case counts, unless the pattern says otherwise (`"#^/design/#i"`). For a compressed copy (`.gz`, `.br`) that stands in for a file, the file's own path counts.
+- **It opens nothing.** What `access`, a rule or the server itself refuses stays refused. With `Q.web.static.paths` set as well, a path has to match both lists.
+- **Where a rule serves a path as it is** (`-` with `L`), there is no front controller behind it: a file the list does not have is answered 404 there.
+- **It is about files, not about scripts.** Which scripts run is said by `Q.webserver.scripts` and by the site's rules.
+- **Each site entry has its own list.** An alias (`"www.example.com": "example.com"`) has that of its site, and so has a name without an entry whose files are that site's.
+- **A list that is not one, or a pattern that is not valid, keeps the server from starting;** the message names the entry. `qbixctl configtest` finds it before a restart. A server that reads such a change while it runs goes on and logs it, and that pattern matches nothing.
+
 ### Content types as Apache gives them
 
 `Q.web.mimeTypes` names a `mime.types` file (Apache's `TypesConfig`, `/etc/mime.types` on AlmaLinux and Debian) whose types come first, and `Q.web.defaultCharset` adds `; charset=...` to `text/html` and `text/plain` from it (Apache's `AddDefaultCharset`; unset, none is added, as Apache adds none). An extension the file does not list keeps the server's own type. A host's error document (`errorDocuments`, Apache's `ErrorDocument`) goes out with the type of its file.

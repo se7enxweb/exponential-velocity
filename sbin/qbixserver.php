@@ -872,6 +872,12 @@ if ($confDirs) {
 if ($opts['config']) {
 	Q_Config::load($opts['config']);
 }
+// A host's list of public paths with an entry that is no pattern: better no server than one whose list is
+// not the one that was written.
+if (class_exists('Q_WebServer_HostRules') and ($problems = Q_WebServer_HostRules::publicPathProblems())) {
+	foreach ($problems as $problem) fwrite(STDERR, "Error: $problem\n");
+	exit(1);
+}
 // Host aliases ("www.example.com": "example.com") share their host's rules, one copy in memory.
 if (class_exists('Q_WebServer_HostRules')) Q_WebServer_HostRules::resolveAliases();
 

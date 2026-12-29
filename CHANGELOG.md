@@ -89,6 +89,9 @@ edited down to what a reader actually needs.
   is done, and a slow client no longer keeps it in the server's memory. That holds over HTTP/1.1 and HTTP/2, and for
   scripts of `Q.webserver.cgi.patterns` and `Q.webserver.freshProcess.scripts` too.
 - **`php-cgi`, scripts in a process of their own and hosts of `Q.webserver.upstreams` read large bodies from the file.**
+- **Each site can have its own list of what is sent as a file:** `Q.webserver.hosts.<host>.publicPaths`. Any other file goes
+  to the site's front controller, as though it were not there. Without the list nothing changes. A list with a pattern that
+  is not valid keeps the server from starting; `qbixctl configtest` finds it before.
 
 ### Fixed
 
