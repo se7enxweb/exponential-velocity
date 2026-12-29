@@ -67,6 +67,15 @@ edited down to what a reader actually needs.
 
 ## Unreleased
 
+- **Static files over HTTP/2 are answered 304** when the browser has them
+  already; they were sent again in full. One comparison now serves files,
+  images and stored pages over both protocols: `If-None-Match` with several
+  tags, weak ones and `*`, and `If-Modified-Since` only without it. The 304 for
+  files on the `Q.web.static.revalidate` list, such as `sw.js`, repeats their
+  own `Cache-Control`. It carried that of the other files, so with a long
+  `Q.web.static.maxAge` a browser or cache that had asked again then kept them
+  for that long.
+
 ## v0.0.5.1 — large uploads and large answers go through files instead of memory
 
 `composer update` is enough: a requirement of `~0.0.5.0` covers this version.
