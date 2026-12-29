@@ -217,6 +217,8 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Qbix/Platform
+          # a fixed version: its main can name a plugin commit that is not published
+          ref: dbbc59b6fb14c4090149b7b5cd7bece497a3068b
           path: .platform
           submodules: recursive
 
