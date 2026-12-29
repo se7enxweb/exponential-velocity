@@ -94,6 +94,9 @@ $h2 = function ($path) use ($tls) {
 $ini = "$base/ini";
 mkdir($ini);
 file_put_contents("$ini/nofork.ini", "disable_functions=pcntl_fork\n");
+// Without workers either, as there is no way to start one.
+@mkdir("$ini/none");
+file_put_contents("$ini/none/none.ini", "disable_functions=pcntl_fork,proc_open\n");
 $ways = array('as is' => array(), 'preload' => array('handlers' => array('preload' => true)),
 	'no transform' => array('compat' => array('skipSourceCodeTransform' => true)), 'no fork' => array(), 'no fork, no transform' => array('compat' => array('skipSourceCodeTransform' => true)), 'no fork, preload' => array('handlers' => array('preload' => true)),
 	'no fork, no pool' => array(), 'no fork, no pool, preload' => array('handlers' => array('preload' => true), 'compat' => array('skipSourceCodeTransform' => true)),
@@ -105,7 +108,7 @@ foreach ($ways as $how => $c) {
 	$GLOBALS['rh_extra_args'] = $secure ? array("--https-port=$tls") : array();
 	if ($how === '--app') $GLOBALS['rh_extra_args'][] = "--app=$base";
 	$fork = strpos($how, 'no fork') !== 0;
-	if (!$fork) putenv('PHP_INI_SCAN_DIR=' . PHP_CONFIG_FILE_SCAN_DIR . ":$ini");
+	if (!$fork) putenv('PHP_INI_SCAN_DIR=' . PHP_CONFIG_FILE_SCAN_DIR . ":$ini" . (strpos($how, 'no pool') ? '/none' : ''));
 	$port = rh_start($name = 'pages' . ++$n, array('Q' => $c), strpos($how, 'no pool') ? 0 : 2);
 	putenv('PHP_INI_SCAN_DIR');
 	$since();

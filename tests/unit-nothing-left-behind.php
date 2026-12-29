@@ -15,6 +15,9 @@ require __DIR__ . '/fixtures/race-harness.php';
 list($base, $root) = rh_setup('nothing-left');
 mkdir("$base/ini");
 file_put_contents("$base/ini/no-fork.ini", "disable_functions=pcntl_fork\n");
+// Without workers either, as there is no way to start one.
+@mkdir("$base/ini/none");
+file_put_contents("$base/ini/none/none.ini", "disable_functions=pcntl_fork,proc_open\n");
 
 $parts = array(
 	'a status' => 'http_response_code(418);',
@@ -131,7 +134,7 @@ if ($platform) {
 } else rh_note('no QBIX_PLATFORM_DIR: the Platform not run');
 foreach ($ways as $how => list($path, $what, $fork, $settings)) {
 	if ($fork and !function_exists('pcntl_fork')) continue;
-	if (!$fork) putenv('PHP_INI_SCAN_DIR=' . PHP_CONFIG_FILE_SCAN_DIR . ":$base/ini");
+	if (!$fork) putenv('PHP_INI_SCAN_DIR=' . PHP_CONFIG_FILE_SCAN_DIR . ":$base/ini" . (strpos($how, 'no pool') ? '/none' : ''));
 	$GLOBALS['rh_extra_args'] = strpos($how, 'Platform') ? array("--app=$app") : (strpos($how, '--app') ? array("--app=$base") : array());
 	$port = rh_start($name = 'left' . (++$n), array('Q' => $settings + array('routes' => array('$module/$action' => new stdClass))), strpos($how, 'no pool') ? 0 : 1);
 	putenv('PHP_INI_SCAN_DIR');

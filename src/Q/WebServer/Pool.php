@@ -1652,6 +1652,27 @@ class Q_WebServer_Pool
 	}
 
 	/**
+	 * Run a page of handlers/ in this worker. An exit() in one never ends the
+	 * worker, also with Q.compat.skipSourceCodeTransform: its files get the
+	 * source transform, as where the server runs them itself
+	 * (Q_WebServer::transformed()). The end of the request takes it off again.
+	 */
+	private static function runPage(array $page)
+	{
+		$skip = Q_Config::get('Q', 'compat', 'skipSourceCodeTransform', false);
+		if (!$skip) return Q_WebServer::runHandlers(...$page);
+		if (!class_exists('Q_WebServer_Compat', false)) require_once __DIR__ . '/Compat.php';
+		Q_Config::set('Q', 'compat', 'skipSourceCodeTransform', false);
+		try {
+			Q_WebServer_Compat::init();
+			Q_WebServer_Compat::enter();
+			return Q_WebServer::runHandlers(...$page);
+		} finally {
+			Q_Config::set('Q', 'compat', 'skipSourceCodeTransform', $skip);
+		}
+	}
+
+	/**
 	 * Set up superglobals and include the PHP script.
 	 * The script (index.php, action.php, etc.) internally calls
 	 * Q_WebController::execute() or Q_ActionController::execute().
@@ -1912,7 +1933,7 @@ class Q_WebServer_Pool
 		// (no-op in wrapper mode). See Q_WebServer_Compat::enter().
 		if (class_exists('Q_WebServer_Compat', false)) Q_WebServer_Compat::enter();
 		try {
-			if (isset($req['page'])) $status = Q_WebServer::runHandlers(...$req['page']);
+			if (isset($req['page'])) $status = self::runPage($req['page']);
 			else include($req['scriptFilename']);
 			// Collect headers from native header() (works in fpm, no-op in CLI)
 			foreach (headers_list() as $h) {
