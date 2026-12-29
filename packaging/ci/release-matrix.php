@@ -43,7 +43,14 @@ $pinnedSources = array(
 	// PHP 8.2 and 8.3; 8.4 and 8.5 stopped earlier, on imap). 2.4.2 is the
 	// last release that build knows. Drop this once static-php-cli builds
 	// yac 3.
-	'yac' => 'https://pecl.php.net/get/yac-2.4.2.tgz',
+	// yac 2.4.2 carries lz4 1.10.0 of its own, linked beside spc's liblz4.a.
+	// That worked while yac's copy had every function the library's other parts
+	// call: the archive's lz4.o was then never taken. The lz4frame.c of lz4
+	// 1.12.0 (2026-12-25) calls LZ4_decompress_incomplete(), which yac's copy
+	// lacks, so both came in and the link stopped ("multiple definition of
+	// LZ4_versionNumber", linux-x86_64 full of v0.0.4.101). Goes with the pin
+	// above. Two sources for one extension: a space between them.
+	'yac' => 'https://pecl.php.net/get/yac-2.4.2.tgz liblz4:https://github.com/lz4/lz4/releases/download/v1.11.1/lz4-1.11.1.tar.gz',
 );
 
 // Sources static-php-cli clones from a moving branch, pinned to a release tag
