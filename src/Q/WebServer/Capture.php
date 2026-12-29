@@ -124,9 +124,18 @@ class Q_WebServer_Capture
 	{
 		if (self::$lost or $bytes === '') return;
 		$n = strlen($bytes);
-		if (!Q_WebServer_AnswerFile::room($n) or @fwrite(self::$file[0], $bytes) !== $n) {
+		if (!Q_WebServer_AnswerFile::room($n)) {
 			self::$lost = true;
 			return;
+		}
+		// In slices: a script may print 30 MB at once, and written in one go
+		// they were in memory once more than memory_limit had room for.
+		for ($i = 0; $i < $n; $i += self::PIECE) {
+			$part = $n <= self::PIECE ? $bytes : substr($bytes, $i, self::PIECE);
+			if (@fwrite(self::$file[0], $part) !== strlen($part)) {
+				self::$lost = true;
+				return;
+			}
 		}
 		self::$file[2] += $n;
 	}
