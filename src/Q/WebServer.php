@@ -5123,11 +5123,16 @@ class Q_WebServer
 		http_response_code(200);
 		ob_start();
 		$status = 200;
-		$headers = array();
+		$headers = $cookies = array();
 
 		try {
-			list($status, $headers) = self::transformed(function () use ($module, $action, $method, $routed) {
-				$status = Q_WebServer::runHandlers("$module/$action", $method, $routed);
+			list($status, $headers) = self::transformed(function () use ($module, $action, $method, $routed, &$cookies) {
+				try {
+					$status = Q_WebServer::runHandlers("$module/$action", $method, $routed);
+				} finally {
+					// Here, as transformed() ends by clearing them.
+					$cookies = Q_WebServer_State::cookieHeaders();
+				}
 				$headers = Q_WebServer::getResponseHeaders();
 				$code = http_response_code();
 				if ($code && $code !== 200) $status = $code;
@@ -5150,7 +5155,7 @@ class Q_WebServer
 		list($_SERVER, $_GET, $_POST, $_REQUEST, $_COOKIE) = $saved;
 
 		$_method = $parsed['method'] ?? 'GET';
-		$response = compact('status', 'body', 'headers', '_method');
+		$response = compact('status', 'body', 'headers', 'cookies', '_method');
 		Q_WebServer_Headers::processResponse($client, $response, $parsed['headers']);
 		self::$lastStatus = $status;
 		// The cache is asked before the page, and so before its validate: an

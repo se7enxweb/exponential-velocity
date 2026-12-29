@@ -238,7 +238,7 @@ class Q_WebServer_Headers
 		// One line per cookie. The header array is associative and cannot
 		// hold duplicates, which is why they are gathered into a list above
 		// rather than merged back into it.
-		foreach ($cookieHeaders as $ch) {
+		foreach (array_unique($cookieHeaders) as $ch) {
 			if (preg_match('/[\r\n]/', (string) $ch)) continue;
 			$out .= "Set-Cookie: $ch\r\n";
 		}

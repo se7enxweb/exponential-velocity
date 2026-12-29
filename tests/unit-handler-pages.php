@@ -39,6 +39,7 @@ $put('t/open/get', 'echo "open";');
 // Answers the response cache may keep, one of them behind a validate.
 $put('t/kept/validate', 'if (empty($_SERVER["HTTP_X_KEY"])) { http_response_code(403); exit; }');
 foreach (array('kept', 'plain') as $p) $put("t/$p/get", 'Q_Response::header("Cache-Control: public, max-age=60"); echo "for you";');
+$put('t/bakes/get', 'Q_Response::header("Set-Cookie: sid=1; Path=/"); Q_Response::setCookie("a", "2"); setcookie("b", "3"); echo "baked";');
 // The check as a hook of the page's event.
 $put('t/hooked/get', 'Q_Response::header("Cache-Control: public, max-age=60"); echo "for you";');
 file_put_contents("$base/handlers/t/check.php", '<?php function t_check(&$p, &$r) { if (empty($_SERVER["HTTP_X_KEY"])) { http_response_code(403); exit; } }');
@@ -153,7 +154,10 @@ foreach ($ways as $how => $c) {
 		check("$how: an answer behind $what is not kept", $got, array('for you', 'for you', 403));
 	}
 	$ask('/t/leads');
-	check("$how: no header of the answer before", preg_match('/^(?:location|x-why):/mi', $ask('/t/open')[2]), 0);
+	// PHP's own setcookie() needs the source transform.
+	preg_match_all('/^set-cookie: (\w+=\w+)/mi', $ask('/t/bakes')[2], $own);
+	check("$how: the cookies of a page, each once", $own[1], array_merge(array('sid=1', 'a=2'), in_array($how, array('preload', 'no transform'), true) ? array() : array('b=3')));
+	check("$how: no header of the answers before", preg_match('/^(?:location|x-why|set-cookie):/mi', $ask('/t/open')[2]), 0);
 	if (!$fork) {
 		$since();
 		check("$how: one without is", array($ask('/t/plain')[1], $ask('/t/plain')[1], $since()), array('for you', 'for you', 't/plain/get'));

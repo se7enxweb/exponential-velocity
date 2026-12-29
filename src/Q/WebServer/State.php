@@ -87,8 +87,7 @@ class Q_WebServer_State
 	/** Reset accumulated response state between requests. */
 	static function clear()
 	{
-		self::$headers = array();
-		self::$headerLines = array();
+		self::clearHeaders();
 		self::$code = 200;
 		self::$streaming = false;
 		if (method_exists('Q_Response', 'clearAllCookies')) {
