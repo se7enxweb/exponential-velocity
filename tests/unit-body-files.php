@@ -119,6 +119,8 @@ function peak()
 }
 
 // ── E ───────────────────────────────────────────────────────────
+// It listens before it has tidied up, and answers after.
+send($port, '/index.php', 'x');
 check('E. the directory of a server that is gone is removed', is_dir($dead), false);
 check('E. the one of a process that runs is not', is_dir($live), true);
 if ($start) check('E. a number used again does not keep one', is_dir($reused), false);
@@ -156,7 +158,9 @@ for ($i = 0; $i < 400000; ++$i) $b .= "--B\r\nContent-Disposition: form-data; na
 $r = send($port, '/field.php', $b . "--B--\r\n", array('Content-Type: multipart/form-data; boundary=B'));
 check('F. so is a very large number of empty ones', $r[0], 413);
 unset($b);
-check('F. the workers are the same ones', array_diff($pids(), $workers), array());
+// Those seen before are still there; the log would name any other that went.
+check('F. no worker ended over it', array(array_filter($workers, function ($p) { return !posix_kill((int) $p, 0); }),
+	preg_match('/died|exhausted|Fatal/', rh_log('body-files'))), array(array(), 0));
 check('F. no temporary file is left', $temp(), $tempBefore);
 check('F. nor one of a body', noFiles(), 0);
 check('E. nor are other names, or files not named by a server',
@@ -259,6 +263,7 @@ if ($server) {
 	rh_server_pid('body-files');   // collected, or its number would still be taken
 	check('E. a killed server leaves its file', files(), 1);
 	$second = rh_start('body-files-2', array('Q' => array('webserver' => array('body' => array('dir' => $dir)))), 1);
+	send($second, '/index.php', 'x');
 	check('E. the next one removes it, and the directory', array(files(), is_dir($home[0])), array(0, false));
 	$mine = function () use ($dir, $live, $odd) {
 		return count(array_diff(glob($dir . DS . 'qbix-bodies-*', GLOB_ONLYDIR), array($live, $odd, $dir . DS . 'qbix-bodies-1-mine')));

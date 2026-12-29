@@ -44,10 +44,12 @@ $other = proc_open(array(PHP_BINARY, '-d', 'memory_limit=1G', '-d', 'post_max_si
 	array(0 => array('file', '/dev/null', 'r'), 1 => array('file', "$base/other.log", 'w'), 2 => array('file', "$base/other.log", 'a')), $op);
 $GLOBALS['rh']['children'][] = $other;
 $limits['cgi'] = array('patterns' => array('cgi-*'), 'binary' => $cgi, 'timeout' => 60);
+$tls = rh_free_port();
+$GLOBALS['rh_extra_args'] = array('--https-port=' . $tls);
 $port = rh_start('body-passed-on', array('Q' => array('webserver' => $limits + array(
 	'freshProcess' => array('scripts' => array('/fresh.php'), 'binary' => $cgi, 'timeout' => 60),
 	'upstreams' => array('other' => "127.0.0.1:$behind"),
-))), 2);
+), 'web' => array('http2' => array('enabled' => true)))), 2);
 $server = rh_server_pid('body-passed-on');
 
 function files()
@@ -94,6 +96,24 @@ foreach (array(1000, 2 * $MB + 3, strlen($bytes)) as $n) {
 	}
 	check("$n bytes: no file is left", files(), 0);
 }
+// Over HTTP/2. A host passed on is served over HTTP/1.1 only: refused, and
+// the body is not kept.
+if (strpos((string) shell_exec('curl --version 2>/dev/null'), 'HTTP2') !== false) {
+	file_put_contents("$base/big", $bytes);
+	$h2 = function ($host, $path) use ($base, $tls) {
+		return explode('|', (string) shell_exec('curl -sk --max-time 60 --http2 -w "|%{http_code}|%{http_version}" -H "Content-Type: application/octet-stream" --data-binary @'
+			. escapeshellarg("$base/big") . " --resolve $host:$tls:127.0.0.1 " . escapeshellarg("https://$host:$tls$path")));
+	};
+	$whole = strlen($bytes) . ' ' . md5($bytes) . ' ' . strlen($bytes);
+	// cgi.patterns is read on the HTTP/1.1 path only: over HTTP/2 a worker runs the script.
+	$r = $h2('t', '/cgi-read.php');
+	check('HTTP/2, 100 MB for a script of cgi.patterns', array(preg_replace('/ \S+$/', '', $r[0]), $r[1] ?? ''), array($whole, '200'));
+	check('HTTP/2, 100 MB for a fresh process', $h2('t', '/fresh.php'), array("$whole cgi-fcgi", '200', '2'));
+	check('HTTP/2, 100 MB for a worker', $h2('t', '/pool.php'), array("$whole cli", '200', '2'));
+	$r = $h2('other', '/pool.php');
+	check('HTTP/2, 100 MB for another server', array($r[1] ?? '', $r[2] ?? ''), array('502', '2'));
+	check('HTTP/2: no file is left', files(), 0);
+} else rh_note('no curl with HTTP/2 here');
 $r = send($port, 't', '/cgi-not.php', $bytes);
 check('php-cgi that does not read it', $r, array(200, 'not read'));
 check('no file is left', files(), 0);
