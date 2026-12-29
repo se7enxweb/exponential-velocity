@@ -132,13 +132,13 @@ class Q_WebServer
 	 * @method sendFile
 	 * @static
 	 * @param {resource} $client
-	 * @param {string} $path
+	 * @param {string|resource} $path a file, or one that is open already
 	 * @param {integer} $size
 	 * @return {boolean} false when not all of it could be sent
 	 */
 	static function sendFile($client, $path, $size)
 	{
-		$file = @fopen($path, 'rb');
+		$file = is_resource($path) ? $path : @fopen($path, 'rb');
 		if (!$file) {
 			// The length is with the client already; only the end of the
 			// connection can still say that nothing comes.
@@ -1500,6 +1500,9 @@ class Q_WebServer
 				}
 				if ($ext !== 'php' and !self::ownerAllowed($request['headers']['host'] ?? '', $fsPath)) {
 					return self::http2Error(403, 'Forbidden');
+				}
+				if ($ext !== 'php' and ($built = self::fileInPieces($fsPath, $ext, $request['headers'])) !== null) {
+					return $built;
 				}
 				if ($ext !== 'php') {
 					// A HEAD states what the GET sends, so it is built as the
@@ -4164,14 +4167,32 @@ class Q_WebServer
 	}
 
 	/**
+	 * The answer for a file that is too large to be read into this process,
+	 * which holds every connection: HTTP/2 reads it as the client takes it.
+	 * The sizes are HTTP/1.1's (serveStaticFile()): past 1 MB, or past 5 MB
+	 * where a smaller one would be compressed.
+	 * @method fileInPieces
+	 * @static
+	 * @return {array|null} null for a file to be answered from memory
+	 */
+	private static function fileInPieces($fsPath, $ext, $reqHeaders)
+	{
+		$is = Q_WebServer_Headers::fileFacts($fsPath);
+		if ($is[1] <= 1048576 or ($is[1] < 5242880
+			and Q_WebServer_Headers::shouldCompress(self::servedType($ext), $is[1], $reqHeaders))) return null;
+		$answer = self::buildFileResponse($fsPath, $ext, 'HEAD', $reqHeaders, $is);
+		$answer['_source'] = array('path' => $fsPath, 'is' => $is);
+		$answer['_length'] = $is[1];
+		return $answer;
+	}
+
+	/**
 	 * Build a static file response with ETag/compression.
 	 * Used by route() for amphp compatibility.
 	 */
-	static function buildFileResponse($fsPath, $ext, $method, $reqHeaders)
+	static function buildFileResponse($fsPath, $ext, $method, $reqHeaders, $is = null)
 	{
-		clearstatcache(true, $fsPath);
-		$mtime = filemtime($fsPath);
-		$size = filesize($fsPath);
+		list($mtime, $size) = $is ?: Q_WebServer_Headers::fileFacts($fsPath);
 		$ct = self::servedType($ext);
 		$headers = array(
 			'Content-Type' => $ct,
@@ -6555,8 +6576,9 @@ WORKER;
 			$cached = &self::$fileCache[$cacheKey];
 			// Revalidate mtime periodically
 			if (($now - $cached['checked']) >= self::$fileCacheCheckInterval) {
-				clearstatcache(true, $fsPath);
-				if (filemtime($fsPath) !== $cached['mtime']) {
+				// The size too: the date is in whole seconds, and a file may
+				// be written twice in one.
+				if (Q_WebServer_Headers::fileFacts($fsPath) !== array($cached['mtime'], $cached['bodyLen'])) {
 					self::$fileCacheSize -= $cached['bodyLen'] * 2;
 					unset(self::$fileCache[$cacheKey]);
 				} else {
@@ -6602,9 +6624,7 @@ WORKER;
 		}
 
 		// ── Cache miss — build from disk ──
-		clearstatcache(true, $fsPath);
-		$mtime = filemtime($fsPath);
-		$size = filesize($fsPath);
+		list($mtime, $size) = Q_WebServer_Headers::fileFacts($fsPath);
 		$etag = '"' . dechex($mtime) . '-' . dechex($size) . '"';
 
 		// 304 Not Modified
@@ -6621,6 +6641,16 @@ WORKER;
 		}
 
 		$contentType = self::servedType($ext);
+		// What is sent from the disk is stated as the open file says, so that
+		// one put in its place at this moment cannot get the other's length.
+		$file = ($size > 1048576 and $method !== 'HEAD' and (empty($staticMeta['crypto']) or $size >= 5242880
+			or !Q_WebServer_Headers::shouldCompress($contentType, $size, $reqHeaders))) ? @fopen($fsPath, 'rb') : null;
+		if ($file) {
+			$is = fstat($file);
+			$mtime = $is['mtime'];
+			$size = $is['size'];
+			$etag = '"' . dechex($mtime) . '-' . dechex($size) . '"';
+		}
 		$baseHeaders = "Content-Type: $contentType\r\n"
 			. "ETag: $etag\r\n"
 			. "Last-Modified: " . gmdate('D, d M Y H:i:s', $mtime) . " GMT\r\n"
@@ -6646,7 +6676,7 @@ WORKER;
 			if (self::send($client, "HTTP/1.1 200 OK\r\n" . $baseHeaders
 				. "Content-Length: $size\r\n"
 				. "Connection: " . ($keepAlive ? 'keep-alive' : 'close') . "\r\n\r\n") and $method !== 'HEAD') {
-				self::sendFile($client, $fsPath, $size);
+				self::sendFile($client, $file ?: $fsPath, $size);
 			}
 			return;
 		}
@@ -6731,7 +6761,7 @@ WORKER;
 			self::$lastBytes = $size;
 			if (self::send($client, "HTTP/1.1 200 OK\r\n" . $baseHeaders
 				. "Content-Length: $size\r\nConnection: $connHeader\r\n\r\n") and $method !== 'HEAD') {
-				self::sendFile($client, $fsPath, $size);
+				self::sendFile($client, $file ?: $fsPath, $size);
 			}
 			return;
 		}

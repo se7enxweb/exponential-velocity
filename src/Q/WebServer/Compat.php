@@ -4001,13 +4001,36 @@ class Q_WebServer_CompatFileWrapper
 		if (isset(self::$includeMemo[$realPath])) {
 			return self::$includeMemo[$realPath];
 		}
-		$curl = self::curlHandle();
-		if ($curl === null or strncmp($realPath, 'phar://', 7) === 0) {
-			return self::realStat($realPath);
+		$stat = self::statNow($realPath, true);
+		if ($stat === null) return self::realStat($realPath);
+		if ($stat === false) return false;
+		if (count(self::$includeMemo) >= self::STAT_MEMO_MAX) {
+			self::$includeMemo = array();
 		}
-		$type = self::existsAndIsDir($realPath);
+		// Kept apart from full stats: url_stat() must never answer from it.
+		return self::$includeMemo[$realPath] = $stat;
+	}
+
+	/**
+	 * includeStat() as it is at this moment: nothing remembered is used, and
+	 * nothing is remembered. For the server process, which has no end of a
+	 * request at which to forget, and which must not leave a resource behind
+	 * for every file it sends (see unwrap()).
+	 *
+	 * @method statNow
+	 * @static
+	 * @param {string} $realPath
+	 * @param {boolean} [$remembered] whether that it exists may be remembered
+	 * @return {array|false|null} array('mtime' => ..., 'size' => ...), false
+	 *   when it is not there, null when it cannot be asked this way
+	 */
+	static function statNow($realPath, $remembered = false)
+	{
+		$curl = self::curlHandle();
+		if ($curl === null or strncmp($realPath, 'phar://', 7) === 0) return null;
+		$type = $remembered ? self::existsAndIsDir($realPath) : self::askExistsAndIsDir($realPath);
 		if ($type === null) return false;
-		if ($type === true) return self::realStat($realPath);
+		if ($type === true) return null;
 		$abs = $realPath;
 		if ($abs[0] !== '/' and !preg_match('~^[A-Za-z]:[\\\\/]~', $abs)) {
 			clearstatcache(true, $abs);
@@ -4015,16 +4038,11 @@ class Q_WebServer_CompatFileWrapper
 			if ($abs === false) return false;
 		}
 		curl_setopt($curl, CURLOPT_URL, 'file://' . str_replace('%2F', '/', rawurlencode($abs)));
-		if (curl_exec($curl) === false) return self::realStat($realPath);
+		if (curl_exec($curl) === false) return null;
 		$mtime = (int) curl_getinfo($curl, CURLINFO_FILETIME);
 		$size = curl_getinfo($curl, CURLINFO_CONTENT_LENGTH_DOWNLOAD);
-		if ($mtime <= 0 or $size === false or $size < 0) return self::realStat($realPath);
-		$stat = array('mtime' => $mtime, 'size' => (int) $size);
-		if (count(self::$includeMemo) >= self::STAT_MEMO_MAX) {
-			self::$includeMemo = array();
-		}
-		// Kept apart from full stats: url_stat() must never answer from it.
-		return self::$includeMemo[$realPath] = $stat;
+		if ($mtime <= 0 or $size === false or $size < 0) return null;
+		return array('mtime' => $mtime, 'size' => (int) $size);
 	}
 
 	/**

@@ -254,6 +254,23 @@ class Q_WebServer_Headers
 	}
 
 	/**
+	 * A file's date and size as they are now. The file wrapper remembers
+	 * both, and this process has no end of a request at which it forgets: a
+	 * file replaced meanwhile went out with the length and ETag of the old one.
+	 * @method fileFacts
+	 * @static
+	 * @param {string} $path
+	 * @return {array} of two: mtime, size
+	 */
+	static function fileFacts($path)
+	{
+		if (class_exists('Q_WebServer_CompatFileWrapper', false) and Q_WebServer_CompatFileWrapper::$installed
+			and ($is = Q_WebServer_CompatFileWrapper::statNow($path))) return array($is['mtime'], $is['size']);
+		clearstatcache(true, $path);
+		return array((int) @filemtime($path), (int) @filesize($path));
+	}
+
+	/**
 	 * Serve a file via X-Accel-Redirect, applying compression
 	 * if appropriate. Merges headers the PHP script set
 	 * (Content-Type, Cache-Control, etc.) with file serving headers.
@@ -264,9 +281,7 @@ class Q_WebServer_Headers
 	static function serveAccelFile($client, $fsPath, $phpHeaders, $requestHeaders)
 	{
 		$isHead = strtoupper($requestHeaders['_method'] ?? '') === 'HEAD';
-		clearstatcache(true, $fsPath);
-		$size = filesize($fsPath);
-		$mtime = filemtime($fsPath);
+		list($mtime, $size) = self::fileFacts($fsPath);
 		$ext = strtolower(pathinfo($fsPath, PATHINFO_EXTENSION));
 
 		// Start with headers from PHP, fill in defaults
@@ -353,13 +368,13 @@ class Q_WebServer_Headers
 		if (self::acceptsCoding($accept, 'br')) {
 			$brPath = $fsPath . '.br';
 			if (file_exists($brPath)) {
-				clearstatcache(true, $brPath);
+				list($mtime, $size) = self::fileFacts($brPath);
 				// Only use if not older than original
-				if (filemtime($brPath) >= filemtime($fsPath)) {
+				if ($mtime >= self::fileFacts($fsPath)[0]) {
 					return array(
 						'path' => $brPath,
 						'encoding' => 'br',
-						'size' => filesize($brPath)
+						'size' => $size
 					);
 				}
 			}
@@ -368,12 +383,12 @@ class Q_WebServer_Headers
 		if (self::acceptsCoding($accept, 'gzip')) {
 			$gzPath = $fsPath . '.gz';
 			if (file_exists($gzPath)) {
-				clearstatcache(true, $gzPath);
-				if (filemtime($gzPath) >= filemtime($fsPath)) {
+				list($mtime, $size) = self::fileFacts($gzPath);
+				if ($mtime >= self::fileFacts($fsPath)[0]) {
 					return array(
 						'path' => $gzPath,
 						'encoding' => 'gzip',
-						'size' => filesize($gzPath)
+						'size' => $size
 					);
 				}
 			}

@@ -261,9 +261,21 @@ class Q_WebServer_Http2_Connection
 			if (!$this->handle($frame)) return false;
 			if ($this->closed) return false;
 		}
+		if ($this->room) {
+			$this->room = false;
+			$this->sendMore();
+		}
 
 		return true;
 	}
+
+	/**
+	 * Whether a WINDOW_UPDATE has made room that is not used yet. feed() uses
+	 * it once, after all the frames that have arrived: a frame sent for each
+	 * of them is as small as that room was, its own WINDOW_UPDATE is as small
+	 * again, and the frames of a client with many downloads only ever shrank.
+	 */
+	protected $room = false;
 
 	/**
 	 * Act on one frame.
@@ -386,12 +398,12 @@ class Q_WebServer_Http2_Connection
 			if (strlen($frame['payload']) < 4) return true;
 			$increment = $F::readUint31($frame['payload']);
 			if ($stream === 0) {
-				$this->sendWindow += $increment;
 				// Room on the connection may unblock any stream.
-				$this->sendMore();
+				$this->sendWindow += $increment;
+				$this->room = true;
 			} elseif (isset($this->streams[$stream])) {
 				$this->streams[$stream]['sendWindow'] += $increment;
-				$this->flush($stream);
+				$this->room = true;
 			}
 			return true;
 
@@ -1317,7 +1329,7 @@ class Q_WebServer_Http2_Connection
 				if (!isset($this->streams[$id])
 					or $was !== $this->streams[$id]['left'] + strlen($this->streams[$id]['pending'])) $moved = true;
 			}
-		} while ($moved and !$this->closed and strlen($this->outBuffer) <= self::AHEAD);
+		} while ($moved and !$this->closed and $this->sendWindow > 0 and strlen($this->outBuffer) <= self::AHEAD);
 		$this->sources = (bool) $from;
 		$this->feeding = false;
 	}
@@ -1342,7 +1354,11 @@ class Q_WebServer_Http2_Connection
 				$read = true;
 				if (strlen($this->outBuffer) > self::AHEAD) return;   // drain() comes back
 				$s =& $this->streams[$stream];
-				$s['pending'] = (string) fread($s['source'], min(self::AHEAD, $s['left']));
+				// Nothing is read that may not go out yet: a piece kept for
+				// each of 128 streams is memory too.
+				$n = min(self::AHEAD, $s['left'], $this->sendWindow, $s['sendWindow']);
+				if ($n <= 0) return;
+				$s['pending'] = self::piece($s['source'], $s['left'], $n);
 				if ($s['pending'] === '') {
 					unset($s);
 					$this->streamReset($stream);
@@ -1565,6 +1581,40 @@ class Q_WebServer_Http2_Connection
 		return false;
 	}
 
+	/**
+	 * The next piece of an answer in a file. A file of the site stays open
+	 * from its first piece to its last, but only so many of them in the whole
+	 * process: 128 streams of one client could otherwise leave the server no
+	 * descriptors for other visitors. The rest are opened for each piece. If
+	 * another file has the name by then, nothing more is sent: the client
+	 * would have half of each.
+	 * @param {resource|array} &$source
+	 * @return {string} "" when there is none
+	 */
+	protected static function piece(&$source, $left, $n)
+	{
+		if (!is_array($source)) return (string) fread($source, $n);
+		$h = isset($source['open']) ? $source['open']->file : null;
+		if (!$h) {
+			$h = @fopen($source['path'], 'rb');
+			if (!$h) return '';
+			$is = fstat($h);
+			if (array($is['mtime'], $is['size']) !== $source['is'] or $is['ino'] !== ($source['ino'] ?? $is['ino'])) return '';
+			$source['ino'] = $is['ino'];
+			if (Q_WebServer_Http2_OpenFile::$count < self::OPEN_FILES) {
+				$source['open'] = new Q_WebServer_Http2_OpenFile($h);
+			} else {
+				// Opening costs more than reading: not for a few bytes.
+				$n = min($left, max($n, 4096));
+			}
+			if (fseek($h, $is['size'] - $left) !== 0) return '';
+		}
+		return (string) stream_get_contents($h, $n);
+	}
+
+	/** Files of the site that all connections together keep open. */
+	const OPEN_FILES = 64;
+
 	/** Of an answer in a file: how much is read ahead of the socket. */
 	const AHEAD = 262144;
 
@@ -1648,5 +1698,30 @@ class Q_WebServer_Http2_Connection
 			Q_Evented::cancel($this->writeWatcher);
 		}
 		$this->writeWatcher = null;
+	}
+}
+
+/**
+ * A file of the site while it is being sent. It is closed, and counted no
+ * more, when nothing refers to it: its stream has ended, whichever way.
+ */
+class Q_WebServer_Http2_OpenFile
+{
+	/** How many there are in this process. */
+	static $count = 0;
+
+	/** @var resource */
+	public $file;
+
+	function __construct($file)
+	{
+		$this->file = $file;
+		++self::$count;
+	}
+
+	function __destruct()
+	{
+		--self::$count;
+		if (is_resource($this->file)) fclose($this->file);
 	}
 }
