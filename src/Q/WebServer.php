@@ -6333,7 +6333,8 @@ WORKER;
 		}
 
 		$cwd = dirname($scriptPath); // run in the script's directory
-		$process = proc_open($cgiBinary, $descriptors, $pipes, $cwd, $env);
+		// Without a shell between, or at the limit that would be ended and not the script.
+		$process = proc_open(is_file($cgiBinary) ? array($cgiBinary) : $cgiBinary, $descriptors, $pipes, $cwd, $env);
 		if (!is_resource($process)) {
 			self::sendResponse($client, 502, self::renderErrorPage(502), 'text/html; charset=utf-8');
 			return false;

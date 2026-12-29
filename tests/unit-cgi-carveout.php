@@ -89,6 +89,20 @@ $left = function () use ($base, $parent) {
 };
 check('nor a process forked for a request', eventually($left, 0), 0);
 
+// ── The limit where there is no fork: the server waits for the script itself ──
+@unlink("$base/script.pid");
+file_put_contents("$root/cgi-long.php", '<?php file_put_contents("' . $base . '/script.pid", getmypid()); while (true) usleep(100000);');
+mkdir("$base/ini");
+file_put_contents("$base/ini/no-fork.ini", "disable_functions=pcntl_fork\n");
+putenv('PHP_INI_SCAN_DIR=' . PHP_CONFIG_FILE_SCAN_DIR . ":$base/ini");
+$port = rh_start('no-fork', $config(), 2);
+putenv('PHP_INI_SCAN_DIR');
+check('without fork: 504 as well', rh_get($port, '/cgi-long.php', 12)['status'], 504);
+$pid = (int) @file_get_contents("$base/script.pid");
+check('without fork: the script had started', $pid > 0, true);
+check('without fork: it has ended', $pid > 0 && eventually(function () use ($alive, $pid) { return $alive($pid); }, false), false);
+if ($pid > 0 and $alive($pid)) posix_kill($pid, 9);
+
 // ── Beside each other ──
 // With time enough: under load php-cgi alone may need a second to start.
 $port = rh_start('beside', $config(array(), array('timeout' => 20)), 2);

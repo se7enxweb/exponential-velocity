@@ -475,7 +475,7 @@ Each request waits for its script in a process of its own, so a slow script hold
 
 **A visitor who leaves:** a request that still waits for its turn is dropped. A script that runs already ends at its next output, as under PHP-FPM behind nginx, or runs to its end after `ignore_user_abort(true)` and always with PHP 8.0, whose `php-cgi` does not notice; it keeps its place among `cgi.processes` until then, at most for `cgi.timeout`. A client that closes only its sending side counts as gone too.
 
-**Without `pcntl` and `posix`, as on Windows,** the server itself waits for the script and takes its whole answer before it sends any of it. It answers nobody else meanwhile, up to `cgi.timeout`, and does not notice a visitor who leaves. Keep `cgi.patterns` to a few quick scripts there.
+**Without `pcntl` and `posix`, as on Windows,** the server itself waits for the script and takes its whole answer before it sends any of it. It answers nobody else meanwhile, up to `cgi.timeout`, and does not notice a visitor who leaves. At the limit the script is ended; on Linux and macOS, programs it started may run on. Keep `cgi.patterns` to a few quick scripts there. If PHP may start no processes either (`proc_open` is disabled), the server runs no PHP scripts at all, only its files, its own pages and the pages of `handlers/`.
 
 The server auto-detects `php-cgi` on your system. Override with `cgi.binary`:
 

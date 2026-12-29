@@ -98,6 +98,8 @@ edited down to what a reader actually needs.
   also for a site folder inside another one.
 - **Over HTTP/2, a script matched by `Q.webserver.cgi.patterns` runs through php-cgi,** as over HTTP/1.1. It ran in a
   worker before.
+- **Without `pcntl`, a php-cgi script is ended at its time limit there too.** The visitor was answered in time, but on Linux
+  the script itself ran on to its own end.
 - **A reused worker puts PHP's settings back after each request:** the level of errors, the time zone, the locale, the
   umask, the character set, libxml's errors and `$_ENV`. They stayed as one script had set them, for the next one. Does your
   application set one of them in a file it includes once only? Set it on each request, or in `php.ini`.
