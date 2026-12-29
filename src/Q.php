@@ -441,6 +441,19 @@ class Q
 	}
 
 	/**
+	 * The function that handles an event.
+	 * @method handlerName
+	 * @static
+	 * @param {string} $eventName
+	 * @return {string}
+	 */
+	static function handlerName($eventName)
+	{
+		$app = Q::app();
+		return ($app !== '' ? $app . '_' : '') . str_replace(array('/', '-'), '_', $eventName);
+	}
+
+	/**
 	 * Check if a handler exists for an event name
 	 * @method canHandle
 	 * @static
@@ -450,9 +463,7 @@ class Q
 	static function canHandle($eventName)
 	{
 		$parts = explode('/', $eventName);
-		$baseName = str_replace('-', '_', implode('_', $parts));
-		$app = Q::app();
-		$funcName = ($app !== '' ? $app . '_' : '') . $baseName;
+		$funcName = self::handlerName($eventName);
 		if (function_exists($funcName)) return true;
 
 		// Try to load from handlers/ directory
@@ -524,9 +535,7 @@ class Q
 		}
 
 		$parts = explode('/', $eventName);
-		$baseName = str_replace('-', '_', implode('_', $parts));
-		$app = Q::app();
-		$funcName = ($app !== '' ? $app . '_' : '') . $baseName;
+		$funcName = self::handlerName($eventName);
 
 		if (!function_exists($funcName)) {
 			if ($skipIncludes) return null;
