@@ -51,8 +51,7 @@ class Q_WebServer_Incoming
 	{
 		$size = $this->body->size + $more;
 		if ($this->limit > 0 and $size > $this->limit) return 413;
-		if (!Q_WebServer_Body::fits($size)) return 413;
-		return Q_WebServer_Body::room($more) ? 0 : 503;
+		return Q_WebServer_Body::judge($size, $more);
 	}
 
 	/**

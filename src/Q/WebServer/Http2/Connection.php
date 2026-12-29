@@ -525,7 +525,7 @@ class Q_WebServer_Http2_Connection
 
 		$this->streams[$stream] = array(
 			'headerBlock' => $payload,
-			// Q_WebServer_Body, from the first byte of a body on
+			// Q_WebServer_Body, while a body is arriving
 			'body'        => null,
 			'sendWindow'  => $this->initialSendWindow,
 			'endStream'   => (bool) ($frame['flags'] & $F::FLAG_END_STREAM),
@@ -597,7 +597,30 @@ class Q_WebServer_Http2_Connection
 			$status = $this->judgeBody((int) $pair[1], (int) $pair[1]);
 			if ($status) return $this->refuseBody($stream, $status);
 		}
+		// From here the sender's time runs (slowBodies()).
+		$this->streams[$stream]['body'] = new Q_WebServer_Body();
 		return true;
+	}
+
+	/**
+	 * Refuse the bodies whose sender's time is up (Q_WebServer_Body::timeLeft()):
+	 * 408 on that stream, and its share of the total is free. The other
+	 * streams of the connection carry on. Asked by the event loop, as for
+	 * isIdle().
+	 *
+	 * @method slowBodies
+	 * @param {float} $now
+	 * @return {integer} how many
+	 */
+	function slowBodies($now)
+	{
+		$n = 0;
+		foreach ($this->streams as $id => $each) {
+			if (empty($each['body']) or $each['body']->timeLeft($now) > 0) continue;
+			++$n;
+			$this->refuseBody($id, 408);
+		}
+		return $n;
 	}
 
 	/**
@@ -612,8 +635,7 @@ class Q_WebServer_Http2_Connection
 	protected function judgeBody($size, $more)
 	{
 		if ($this->maxRequestBody > 0 and $size > $this->maxRequestBody) return 413;
-		if (!Q_WebServer_Body::fits($size)) return 413;
-		return Q_WebServer_Body::room($more) ? 0 : 503;
+		return Q_WebServer_Body::judge($size, $more);
 	}
 
 	/**
@@ -627,7 +649,7 @@ class Q_WebServer_Http2_Connection
 	 *
 	 * @method refuseBody
 	 * @param {integer} $stream
-	 * @param {integer} [$status=413]
+	 * @param {integer} [$status=413] or 503, or 408 for a sender that is too slow
 	 * @return {boolean}
 	 */
 	protected function refuseBody($stream, $status = 413)
@@ -639,7 +661,8 @@ class Q_WebServer_Http2_Connection
 			'status' => $status,
 			'headers' => array('content-type' => 'text/plain; charset=utf-8')
 				+ ($status === 503 ? array('retry-after' => '5') : array()),
-			'body' => $status === 503 ? 'Service Unavailable' : 'Payload Too Large',
+			'body' => $status === 503 ? 'Service Unavailable'
+				: ($status === 408 ? 'Request Timeout' : 'Payload Too Large'),
 		));
 		return true;
 	}
@@ -685,10 +708,14 @@ class Q_WebServer_Http2_Connection
 			return false;
 		}
 
-		if ($this->streams[$stream]['body'] === null) {
-			$this->streams[$stream]['body'] = new Q_WebServer_Body();
-		}
 		$body = $this->streams[$stream]['body'];
+		if (!$body) {
+			// DATA after the end of the stream, or before its headers are
+			// complete (RFC 9113 section 5.1).
+			unset($body);
+			$this->goaway($F::PROTOCOL_ERROR);
+			return false;
+		}
 
 		// Over the application's limit -- a body sent without a
 		// content-length, or longer than it said -- or more than there is

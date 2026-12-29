@@ -1055,7 +1055,7 @@ class Q_WebServer
 		// over HTTP/2 against 2ms for the same page over HTTP/1.1 on the same
 		// server, which is the whole of the difference.
 		$data = '';
-		for ($reads = 0; $reads < 1024; ++$reads) {
+		for ($reads = 0; $reads < 64; ++$reads) {
 			$chunk = @fread($client, 65536);
 			if ($chunk === false or $chunk === '') break;
 			$data .= $chunk;
@@ -1079,6 +1079,8 @@ class Q_WebServer
 
 		if (!self::$http2[$key]->feed($data)) {
 			self::closeHttp2($key);
+		} elseif ($reads === 64) {
+			self::readMore($client);   // the bound was reached: the rest after the others
 		}
 	}
 
@@ -2529,10 +2531,14 @@ class Q_WebServer
 		// Swept here rather than per connection because only the loop can see
 		// them together, and because a timer per connection is itself a
 		// resource a peer could multiply.
-		Q_Evented::repeat(10, function () {
+		//
+		// And bodies that arrive too slowly, stream by stream.
+		$silence = (float) Q_Config::get('Q', 'webserver', 'timeout', 'read', 30);
+		Q_Evented::repeat(max(0.5, min(10, $silence / 3)), function () {
 			if (!self::$http2) return;
 			$now = microtime(true);
 			foreach (self::$http2 as $key => $conn) {
+				if ($conn) $conn->slowBodies($now);
 				if (!$conn or !$conn->isIdle($now)) continue;
 				$conn->goaway(Q_WebServer_Http2_Frame::NO_ERROR);
 				self::closeHttp2($key);
@@ -2851,9 +2857,9 @@ class Q_WebServer
 	 * Keep the connection's read deadline right for where the request is.
 	 *
 	 * "head": the headers have Q.webserver.timeout.read seconds from the
-	 * first byte, counted once. "body": the body may take as long as it
-	 * needs, as long as it keeps arriving -- the deadline moves with every
-	 * read. Before, one deadline counted from the connection's accept (or
+	 * first byte, counted once. "body": the deadline moves with every read,
+	 * as long as the body keeps arriving at some speed (see
+	 * Q_WebServer_Body::timeLeft()); past it the client is told, with 408. Before, one deadline counted from the connection's accept (or
 	 * the idle timer of a kept-alive connection, which nothing cancelled
 	 * until a request was complete) closed a connection whose upload was
 	 * still arriving, and the client saw a reset part-way through sending.
@@ -2875,6 +2881,18 @@ class Q_WebServer
 		static $readTimeout = null;
 		if ($readTimeout === null) $readTimeout = (float) Q_Config::get('Q', 'webserver', 'timeout', 'read', 30);
 		self::$timerKind[$key] = $kind;
+		if ($kind === 'body' and isset(self::$incoming[$key])) {
+			// Answered, not only closed; and at once when its time is up
+			// already, or a sender with a byte every moment would put it off.
+			$late = function () use ($key) {
+				unset(self::$timeoutWatchers[$key]);
+				if (isset(self::$clients[$key])) self::refuseBody(self::$clients[$key], $key, 408);
+			};
+			$left = self::$incoming[$key]->body->timeLeft();
+			if ($left <= 0) $late();
+			else self::$timeoutWatchers[$key] = Q_Evented::delay($left, $late);
+			return;
+		}
 		self::$timeoutWatchers[$key] = Q_Evented::delay($readTimeout, function () use ($key) {
 			Q_WebServer::closeClient($key);
 		});
@@ -2902,7 +2920,7 @@ class Q_WebServer
 	 *
 	 * @param {resource} $client
 	 * @param {integer} $key
-	 * @param {integer} [$status=413] or 503
+	 * @param {integer} [$status=413] or 503, or 408 for a sender that is too slow
 	 */
 	static function refuseBody($client, $key, $status = 413)
 	{
@@ -2913,7 +2931,8 @@ class Q_WebServer
 		unset(self::$incoming[$key]);
 		$extra = array('Connection' => 'close');
 		if ($status === 503) $extra['Retry-After'] = '5';
-		self::sendResponse($client, $status, $status === 503 ? 'Service Unavailable' : 'Payload Too Large',
+		self::sendResponse($client, $status, $status === 503 ? 'Service Unavailable'
+			: ($status === 408 ? 'Request Timeout' : 'Payload Too Large'),
 			'text/plain; charset=utf-8', $extra);
 		if (!is_resource($client) or !isset(self::$clients[$key])) {
 			self::closeClient($key);
@@ -2986,7 +3005,9 @@ class Q_WebServer
 		self::$readAgain[$key] = true;
 		Q_Evented::defer(function () use ($client, $key) {
 			unset(Q_WebServer::$readAgain[$key]);
-			if (is_resource($client)) Q_WebServer::onClientData($client);
+			if (!is_resource($client)) return;
+			if (isset(Q_WebServer::$http2[$key])) Q_WebServer::onHttp2Data($client);
+			else Q_WebServer::onClientData($client);
 		});
 	}
 

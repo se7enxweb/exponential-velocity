@@ -8,13 +8,23 @@
  * ending the process at its memory limit. The count is given back when the
  * object goes away: the request that holds it was answered, refused or cut.
  *
- * Q.webserver.body.totalMemory: bytes all bodies together may take in memory
- * (default a quarter of PHP's memory_limit, 256M without one).
+ * Settings:
+ *   Q.webserver.body.totalMemory  all bodies together (a quarter of PHP's
+ *     memory_limit, 256M without one). A quarter of it is kept for small
+ *     bodies, so a sign-in form is taken however many large uploads are on
+ *     their way.
+ *   Q.webserver.timeout.read      seconds a sender may be silent (30)
+ *   Q.webserver.timeout.body      seconds any body may take (300) ...
+ *   Q.webserver.body.minRate      ... and one more for each so many bytes of
+ *     it that have arrived (32K; 0: no upper time)
  *
  * @class Q_WebServer_Body
  */
 class Q_WebServer_Body
 {
+	/** A body up to this size is small: see room(). */
+	const SMALL = 65536;
+
 	/** Bytes of all bodies held in memory now. */
 	static $memoryInUse = 0;
 
@@ -23,6 +33,8 @@ class Q_WebServer_Body
 
 	protected $data = '';
 	protected $counted = 0;
+	protected $started;
+	protected $last;
 
 	/** Limits, read once: see limit(). */
 	protected static $limits = null;
@@ -31,7 +43,7 @@ class Q_WebServer_Body
 	 * @method limit
 	 * @static
 	 * @param {string} $name
-	 * @return {integer} bytes
+	 * @return {integer|float} bytes, or seconds
 	 */
 	static function limit($name)
 	{
@@ -39,23 +51,19 @@ class Q_WebServer_Body
 			$memory = self::bytes(ini_get('memory_limit'));
 			$auto = $memory > 0 ? max(8388608, (int) ($memory / 4)) : 268435456;
 			self::$limits = array(
-				'totalMemory' => self::configured('totalMemory', $auto),
+				'totalMemory' => self::bytes(self::configured('body', 'totalMemory', $auto)),
+				'minRate' => self::bytes(self::configured('body', 'minRate', 32768)),
+				'silence' => (float) self::configured('timeout', 'read', 30),
+				'time' => (float) self::configured('timeout', 'body', 300),
 			);
 		}
 		return self::$limits[$name];
 	}
 
-	/** Forget the limits, to read them again. */
-	static function reset()
+	protected static function configured($group, $name, $default)
 	{
-		self::$limits = null;
-	}
-
-	protected static function configured($name, $default)
-	{
-		$v = class_exists('Q_Config', false) ? Q_Config::get('Q', 'webserver', 'body', $name, null) : null;
-		if (!is_scalar($v) or $v === '' or is_bool($v)) return $default;
-		return max(0, self::bytes($v));
+		$v = class_exists('Q_Config', false) ? Q_Config::get('Q', 'webserver', $group, $name, null) : null;
+		return (is_scalar($v) and $v !== '' and !is_bool($v)) ? $v : $default;
 	}
 
 	/** "8M" -> 8388608, as php.ini writes sizes. */
@@ -68,32 +76,42 @@ class Q_WebServer_Body
 		case 'm': $n *= 1024;   // no break
 		case 'k': $n *= 1024;
 		}
-		return (int) $n;
+		return (int) max(-1, $n);
 	}
 
 	/**
-	 * Whether a body of this many bytes could ever be taken, however quiet
-	 * the server is.
-	 * @method fits
+	 * What to answer a body with that says it will be $size bytes, before any
+	 * of it is kept: 0 to take it, 413 when it could never fit, however quiet
+	 * the server is, 503 when there is no room for it now.
+	 *
+	 * @method judge
 	 * @static
-	 * @param {integer} $size
-	 * @return {boolean}
+	 * @param {integer} $size the whole body, as far as it is known
+	 * @param {integer} $more how much of that is still to come
+	 * @return {integer}
 	 */
-	static function fits($size)
+	static function judge($size, $more)
 	{
-		return $size <= self::limit('totalMemory');
+		if ($size > self::share($size)) return 413;
+		return self::room($more, $size) ? 0 : 503;
 	}
 
-	/**
-	 * Whether there is room for $size more bytes now.
-	 * @method room
-	 * @static
-	 * @param {integer} $size
-	 * @return {boolean}
-	 */
-	static function room($size)
+	/** What bodies of this size may take together. */
+	protected static function share($size)
 	{
-		return self::$memoryInUse + $size <= self::limit('totalMemory');
+		$limit = self::limit('totalMemory');
+		return $size > self::SMALL ? $limit - (int) ($limit / 4) : $limit;
+	}
+
+	/** Whether there is room for $more bytes of a body of $size. */
+	protected static function room($more, $size)
+	{
+		return self::$memoryInUse + $more <= self::share($size);
+	}
+
+	function __construct()
+	{
+		$this->started = $this->last = microtime(true);
 	}
 
 	/**
@@ -105,12 +123,33 @@ class Q_WebServer_Body
 	function append($bytes)
 	{
 		$n = strlen($bytes);
-		if (!self::room($n)) return false;
+		if (!self::room($n, $this->size + $n)) return false;
 		$this->data .= $bytes;
 		$this->size += $n;
 		$this->counted += $n;
 		self::$memoryInUse += $n;
+		$this->last = microtime(true);
 		return true;
+	}
+
+	/**
+	 * How long the sender still has, in seconds: until it has been silent for
+	 * too long, or has taken too long in all for what has arrived. Without the
+	 * second a byte now and then kept a body, and its share, for ever.
+	 *
+	 * @method timeLeft
+	 * @param {float} [$now]
+	 * @return {float} 0 or less: its time is up
+	 */
+	function timeLeft($now = null)
+	{
+		if ($now === null) $now = microtime(true);
+		$left = $this->last + self::limit('silence') - $now;
+		$rate = self::limit('minRate');
+		if ($rate > 0) {
+			$left = min($left, $this->started + self::limit('time') + $this->size / $rate - $now);
+		}
+		return $left;
 	}
 
 	/** The whole body. */
