@@ -98,6 +98,10 @@ edited down to what a reader actually needs.
 - **A script of `Q.webserver.cgi.patterns` whose visitor has left no longer runs on for nobody.** One that still waits for
   its turn is dropped, one that runs ends at its next output, unless it called `ignore_user_abort(true)`. With PHP 8.0
   it runs to its end. A client that closes only its sending side counts as gone too.
+- **A server at its limit for open files (`ulimit -n`) goes on answering.** It kept a whole processor busy without
+  accepting anybody, and the requests it had accepted were not answered. Now it refuses further connections while an
+  eighth of the limit is left, with 503 or, over HTTPS, by closing them, and says so in the log.
+- **`Q.webserver.maxConnections` holds for new HTTPS connections too.**
 
 ## v0.0.5.0 — php-cgi scripts and large downloads no longer hold up other requests, and `--app` works again
 

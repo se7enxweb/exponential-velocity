@@ -30,7 +30,7 @@ Create `config/server.json` next to your `web/` directory, or pass `--config=pat
 |---|---|---|
 | `keepAlive.max` | 100 | Max requests per keep-alive connection. The last one is answered with `Connection: close`, and so is any `5xx`; the header always says what the server does next. See [http.md](http.md#keep-alive) |
 | `keepAlive.timeout` | 15 | Seconds before closing an idle connection |
-| `maxConnections` | 1024 | Max simultaneous connections |
+| `maxConnections` | 1024 | Max simultaneous connections, HTTPS included; one more is answered 503, over HTTPS closed. The system's limit for open files (`ulimit -n`, `LimitNOFILE` of a systemd service) counts too: an eighth of it, at least 32, is kept for the requests already there, and further connections are refused in the same way. Then the log says so. For 1024 connections allow at least 4096 files |
 | `fileCache.maxSize` | 64MB | Total memory for cached file responses. When full, the file asked for longest ago makes room for the new one. Each file counts twice (a keep-alive and a closing form of its response). |
 | `fileCache.maxFile` | 1MB | Largest file to cache in memory |
 | `fileCache.checkInterval` | 1 | Seconds between file modification checks |

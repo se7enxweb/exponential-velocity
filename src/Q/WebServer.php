@@ -972,9 +972,7 @@ class Q_WebServer
 	 */
 	static function onAcceptTls($serverSocket)
 	{
-		$client = @stream_socket_accept($serverSocket, 0);
-		if (!$client) return;
-
+		if (!($client = self::acceptFrom($serverSocket))) return;
 		stream_set_blocking($client, false);
 
 		// Disable Nagle's algorithm, exactly as the plain accept path does.
@@ -2750,22 +2748,94 @@ class Q_WebServer
 
 	// ── Connection handling ──────────────────────────────
 
+	/**
+	 * Accept a connection, unless there are too many: Q.webserver.maxConnections,
+	 * or so many files open that the requests already here might not get theirs.
+	 * One too many is answered 503, or over TLS closed.
+	 * @method acceptFrom
+	 * @static
+	 * @private
+	 * @param {resource} $listener
+	 * @return {resource|null}
+	 */
+	private static function acceptFrom($listener)
+	{
+		static $most = null;
+		if ($most === null) $most = Q_Config::get('Q', 'webserver', 'maxConnections', 1024);
+		$full = self::connectionsReach($most) || !self::filesLeft();
+		$client = @stream_socket_accept($listener, 0);
+		if (!$client) {
+			// Not one file can be opened: the listener stays readable, and the
+			// loop would come back here at once, for ever.
+			if (self::$filesLimit > 0 and self::filesOpen() === null) self::restListeners();
+			return null;
+		}
+		if (!$full) return $client;
+		if ($listener !== self::$tlsSocket) {
+			@fwrite($client, "HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+		}
+		if (is_resource($client)) @fclose($client);
+		return null;
+	}
+
+	/** How many connections may come before the open files are counted again. */
+	private static $filesRoom = 0;
+	/** The process's limit for them; 0: none, or they cannot be counted here. */
+	private static $filesLimit = null;
+	private static $filesSaid = 0;
+
+	/**
+	 * Whether one more connection leaves enough files for the others. Besides
+	 * its connection a request may need a file for its body, one for its
+	 * answer, and a socket to the process that answers it. An eighth of the
+	 * process's limit (ulimit -n), at least 32, is kept for that.
+	 */
+	private static function filesLeft()
+	{
+		$limit =& self::$filesLimit;
+		if ($limit === null) {
+			$limits = function_exists('posix_getrlimit') ? posix_getrlimit() : array();
+			$limit = $limits['soft openfiles'] ?? 0;
+			$limit = is_numeric($limit) ? (int) $limit : 0;   // or "unlimited"
+			if ($limit > 0 and self::filesOpen() === null) $limit = 0;   // cannot be counted here
+		}
+		if ($limit <= 0 or --self::$filesRoom >= 0) return true;
+		$open = self::filesOpen() ?? $limit;
+		$left = $limit - max(32, $limit >> 3) - $open;
+		// Each may take four of them.
+		self::$filesRoom = $left >> 2;
+		if ($left > 0) return true;
+		self::$filesRoom = 0;
+		if (microtime(true) - self::$filesSaid >= 10) {
+			self::$filesSaid = microtime(true);
+			fwrite(STDERR, "  connections refused: $open files are open, $limit are allowed"
+				. " (ulimit -n, or LimitNOFILE of the service)\n");
+		}
+		return false;
+	}
+
+	/** How many files, sockets included, this process has open; null when that cannot be told. */
+	private static function filesOpen()
+	{
+		$n = count((array) @scandir(is_dir('/proc/self/fd') ? '/proc/self/fd' : '/dev/fd'));
+		return $n > 3 ? $n - 3 : null;   // without ".", ".." and the directory itself
+	}
+
+	/** Accept nothing for a tenth of a second. */
+	private static function restListeners()
+	{
+		$watchers = array_filter(array(self::$acceptWatcher, self::$udsWatcher, self::$tlsWatcher));
+		foreach ($watchers as $id) Q_Evented::disable($id);
+		Q_Evented::delay(0.1, function () use ($watchers) {
+			// One may have been cancelled meanwhile.
+			$still = array(self::$acceptWatcher, self::$udsWatcher, self::$tlsWatcher);
+			foreach ($watchers as $id) if (in_array($id, $still, true)) Q_Evented::enable($id);
+		});
+	}
+
 	static function onAccept($socket)
 	{
-		// Max connections check (cached)
-		static $maxConn = null;
-		if ($maxConn === null) $maxConn = Q_Config::get('Q', 'webserver', 'maxConnections', 1024);
-		if (self::connectionsReach($maxConn)) {
-			$reject = @stream_socket_accept($socket, 0);
-			if ($reject) {
-				@fwrite($reject, "HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
-				if (is_resource($reject)) @fclose($reject);
-			}
-			return;
-		}
-
-		$client = @stream_socket_accept($socket, 0);
-		if (!$client) return;
+		if (!($client = self::acceptFrom($socket))) return;
 		stream_set_blocking($client, false);
 
 		// Detect if this connection came from the UDS listener
