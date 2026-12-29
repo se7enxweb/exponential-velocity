@@ -106,6 +106,8 @@ edited down to what a reader actually needs.
 - **A reused worker puts PHP's settings back after each request:** the level of errors, the time zone, the locale, the
   umask, the character set, libxml's errors and `$_ENV`. They stayed as one script had set them, for the next one. Does your
   application set one of them in a file it includes once only? Set it on each request, or in `php.ini`.
+- **With PHP 8.4 and later, a worker that has ended no longer stays in the process list now and then** as a "defunct" process
+  until the next worker was started.
 - **`header()`, `setcookie()` and `exit` work in handlers loaded by `Q.handlers.preload`.** Where there is fork, a header or
   cookie set with PHP's own functions was lost.
 - **A form whose fields do not fit into the memory of a worker is answered 413** instead of ending the worker.

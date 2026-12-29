@@ -1220,7 +1220,14 @@ class Q_WebServer_Pool
 			pcntl_signal(SIGHUP, SIG_IGN);
 		}
 		$space = socket_cmsg_space(SOL_SOCKET, SCM_RIGHTS, 1);
+		// A signal that arrives a moment before recvmsg() is entered does not
+		// interrupt it: the worker that exited then stayed a zombie until the
+		// next one was forked, on a quiet server for hours. So the wait ends
+		// by itself every second, and what has exited is reaped then.
+		@socket_set_option($ctl, SOL_SOCKET, SO_RCVTIMEO, array('sec' => 1, 'usec' => 0));
+		$again = array(SOCKET_EINTR, SOCKET_EAGAIN, SOCKET_EWOULDBLOCK);
 		while (true) {
+			while (pcntl_waitpid(-1, $st, WNOHANG) > 0) {}
 			$msg = array('name' => array(), 'buffer_size' => 8, 'controllen' => $space);
 			$n = @socket_recvmsg($ctl, $msg, 0);
 			if ($n === false) {
@@ -1229,7 +1236,7 @@ class Q_WebServer_Pool
 				// most socket calls do -- read only from the socket, the
 				// interruption looked like a failure and the zygote left at
 				// the first worker's exit.
-				if (socket_last_error() === SOCKET_EINTR or socket_last_error($ctl) === SOCKET_EINTR) {
+				if (in_array(socket_last_error(), $again, true) or in_array(socket_last_error($ctl), $again, true)) {
 					socket_clear_error();
 					socket_clear_error($ctl);
 					continue;

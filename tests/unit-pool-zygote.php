@@ -236,4 +236,33 @@ $left = eventually(function () use ($pid, $all) {
 }, 0);
 check('stopping the server leaves no process behind', $left, 0);
 
+
+// ── A worker's exit the zygote is not told of in time ────────────────────
+//
+// The signal that a worker exited may come a moment before the zygote waits
+// for its next message, and then does not interrupt the wait. Here it never
+// does (SIGCHLD is blocked): the zygote has to look for itself.
+class UnitZygote extends Q_WebServer_Pool { static function run($ctl) { self::zygoteMain($ctl, true, 0); } }
+socket_create_pair(AF_UNIX, SOCK_STREAM, 0, $ctl);
+$zygote = pcntl_fork();
+if ($zygote === 0) {
+	socket_close($ctl[0]);
+	pcntl_sigprocmask(SIG_BLOCK, array(SIGCHLD));
+	UnitZygote::run($ctl[1]);
+	exit(0);
+}
+socket_close($ctl[1]);
+$pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, 0);
+socket_sendmsg($ctl[0], array('iov' => array('F'), 'control' => array(
+	array('level' => SOL_SOCKET, 'type' => SCM_RIGHTS, 'data' => array($pair[1])))), 0);
+$worker = unpack('N', (string) socket_read($ctl[0], 4))[1];
+fclose($pair[1]);
+check('the zygote forks a worker', $worker > 0 && is_dir("/proc/$worker"), true);
+fclose($pair[0]);
+for ($i = 0; $i < 150 and is_dir("/proc/$worker"); ++$i) usleep(100000);
+check('a worker whose exit interrupted nothing is reaped all the same', is_dir("/proc/$worker"), false);
+socket_close($ctl[0]);
+for ($i = 0; $i < 150 and pcntl_waitpid($zygote, $st, WNOHANG) === 0; ++$i) usleep(100000);
+check('the zygote leaves when the server does', $i < 150, true);
+
 rh_finish();
