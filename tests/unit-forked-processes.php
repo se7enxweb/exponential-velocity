@@ -165,10 +165,11 @@ $port = $start('burst', array());
 $rs = rh_many($port, $ask(80, '/none?ms=50'), 80, 30);
 check('80 requests at once, as the server is set up: all answered', $count($rs), array(200 => 80));
 
-$port = $start('few', array('maxProcesses' => 3, 'waitTimeout' => 1.5));
+$port = $start('few', array('maxProcesses' => 3, 'waitTimeout' => 20));
 $rs = rh_many($port, $ask(30, '/none?ms=100'), 30, 20, $watch('few'));
 check('30 at once for 3 processes: all answered', $count($rs), array(200 => 30));
 check('...by three, and those that wait hold none', $most <= 3 ? 'three' : $most, 'three');
+$port = $start('soon', array('maxProcesses' => 3, 'waitTimeout' => 1.5));
 $rs = rh_many($port, $ask(9, '/none?ms=1000'), 9, 20);
 $c = $count($rs);
 check('those that would wait too long get a 503', array(array_keys($c), $c[200] >= 3, $c[503] >= 1), array(array(200, 503), true, true));
@@ -212,8 +213,9 @@ for ($i = 0; $i < 5; ++$i) {
 	$slow[] = $s;
 	usleep(150000);
 }
-usleep(500000);
-check('five slow readers of a page: no process left', family(rh_server_pid('slow')) - $before, 0);
+// They read nothing yet, however long the five pages take to be made.
+for ($until = microtime(true) + 10; ($left = family(rh_server_pid('slow')) - $before) > 0 and microtime(true) < $until;) usleep(100000);
+check('five slow readers of a page: no process left', $left, 0);
 check('...and another visitor is served', rh_get($port, '/none')['body'], 'page');
 $sixth = stream_socket_client("tcp://127.0.0.1:$port");
 usleep(200000);

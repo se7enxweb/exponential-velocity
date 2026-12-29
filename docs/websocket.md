@@ -18,6 +18,12 @@ Browser: connects to ws://localhost/ws
 
 ### A simple counter
 
+```json
+{ "Q": { "webserver": { "sockets": { "events": { "counter/increment": "counter/increment" } } } } }
+```
+
+This is the list of the events a client may send. It keeps every other file in `handlers/` for the site's own use.
+
 ```php
 <?php
 // handlers/counter/increment.php
@@ -100,7 +106,7 @@ Leaving works the same way — call `$socket->leave()` from a handler, or it hap
 
 ### Config
 
-Map WebSocket event names to handler files:
+List the events a client may send, each with its handler file:
 
 ```json
 {
@@ -109,7 +115,8 @@ Map WebSocket event names to handler files:
             "sockets": {
                 "events": {
                     "_connect":    "auth/login",
-                    "_disconnect": "chat/leave",
+                    "_disconnect": "chat/bye",
+                    "auth/login":  "auth/login",
                     "chat/join":   "chat/join",
                     "chat/message":"chat/message",
                     "chat/typing": "chat/typing"
@@ -120,7 +127,15 @@ Map WebSocket event names to handler files:
 }
 ```
 
-If no mapping is configured, the event name is used directly as the handler path. `_connect` and `_disconnect` are lifecycle events fired automatically.
+`_connect` and `_disconnect` are lifecycle events fired by the server. A client cannot send them, nor any other event whose name begins with `_`.
+
+With this list, only the events in it run. **Use it:** without one, the event name is used directly as the handler path, and the server can only leave out the handlers it knows to be there for something else:
+
+- those the settings name: hooks (`handlersBeforeEvent`, `handlersAfterEvent`), `handlersUsingRemote`, the scheduler, `fallback.handler`, a route's `module` and `action`, `_connect`, `_disconnect`, and everything below a room's `handler`
+- those in the folder of a page, that is, beside a `validate.php`, `response.php` or a file named after a method (`get.php`, `post.php`, `delete.php` ...)
+- those in `handlers/Q/`, and every `connect.php` and `disconnect.php`
+
+The server names each of them once in its log when a client asks for it. An event name has at most 128 characters, and a message at most 64 levels.
 
 ### The client
 
@@ -251,6 +266,8 @@ Socket.IO namespaces map to handler path prefixes. The default namespace `/` map
 Namespace    Client emit              Handler path            Room "general" ─────────   ────────────             ────────────            ────────────── /           emit('message', ...)     message                 general /chat       emit('message', ...)     chat/message            chat/general /admin      emit('auth', ...)        admin/auth              admin/general
 ```
 
+In `Q.webserver.sockets.events` such an event is listed with its namespace: `"admin/auth": "admin/auth"`.
+
 ```javascript
 // Client connects to namespaces
 const main = io('http://localhost');          // default /
@@ -261,7 +278,7 @@ chat.emit('message', {text: 'hello'});   // → handlers/chat/message.php
 admin.emit('auth', {token: '...'});      // → handlers/admin/auth.php
 ```
 
-Namespace connect/disconnect handlers are optional. If you define one, it runs as access control. If you don't, the namespace auto-accepts:
+A namespace connect handler is optional. If you define one, it runs as access control: until it has let the client in, no event of the namespace runs, whichever way the client names it. That includes clients without Socket.IO, which have no namespaces. If you don't, the namespace auto-accepts. The connect handler of the default namespace is `handlers/connect.php`; the one named in `_connect` is not an access control:
 
 ```php
 <?php
@@ -541,6 +558,8 @@ Same pattern as HTTP: one file per event, function name matches the path.
 | `_destroy` | `handler/destroy.php` | `room`, `event`, `data` |
 | *user event* | `handler/eventname.php` | `room`, `event`, `data` |
 
+The first five come from the server only. A member's message named `init`, `join`, `leave`, `tick`, `destroy` or `shutdown`, or beginning with `_`, does not run; give such an event of your own another name, for example `enter`.
+
 ### Example: chat room handlers
 
 ```php
@@ -762,6 +781,7 @@ chat/
                 "events": {
                     "_connect":    "auth/login",
                     "_disconnect": "user/disconnect",
+                    "auth/login":  "auth/login",
                     "chat/join":   "chat/join"
                 },
                 "rooms": {

@@ -1852,12 +1852,12 @@ class Q_WebServer_Compat
 	static function _header($string, $replace = true, $response_code = null)
 	{
 		if ($response_code !== null) {
-			Q_Response::code($response_code);
+			self::_http_response_code($response_code);
 		}
 
 		// Parse "HTTP/1.1 404 Not Found" style headers
 		if (preg_match('/^HTTP\/[\d.]+\s+(\d+)/i', $string, $m)) {
-			Q_Response::code((int) $m[1]);
+			self::_http_response_code((int) $m[1]);
 			return;
 		}
 
@@ -1984,6 +1984,11 @@ class Q_WebServer_Compat
 	 */
 	static function _http_response_code($code = null)
 	{
+		// The server's own status. The Platform's Q_Response::code() only sets
+		// one, and only the first time.
+		if (class_exists('Q_WebServer_State', false)) {
+			return Q_WebServer_State::responseCode($code === null ? null : (int) $code) ?: 200;
+		}
 		if ($code !== null) {
 			Q_Response::code($code);
 		}

@@ -141,11 +141,35 @@ Read these before you upgrade. The first three concern servers that run scripts 
   (`Q.webserver.maxProcesses`, `0` for no limit). Further requests wait, up to 512 of them (`Q.webserver.maxWaiting`)
   and for 10 seconds (`Q.webserver.waitTimeout`); then the answer is 503 with `Retry-After`. Requests for php-cgi wait
   in the same way.
+- **`validate.php` and `response.php` of a page of `Q.routes` or `fallback.handler` always run,** as docs/routing.md
+  says, also without `Q.handlers.preload`. Do you use such pages? Look at what your `validate.php` files check before
+  you upgrade. A `validate.php` that sets a status of 300 or more or a `Location`, or returns `false`, ends the request.
+  The answers of pages with a `validate.php`, or with a hook on one of their events, are not kept in the response cache.
+- **Such a page without any handler is answered 404,** and one without a handler for the method 405.
+- **With a list in `Q.webserver.sockets.events`, a WebSocket message runs only the events in it.** Entries for `_connect`
+  and `_disconnect` alone are not a list. Does your site list some of its events only? Add the others.
+- **Without a list, an event runs the handler of its name, except those there for something else:** hooks, scheduled
+  tasks, pages, rooms, `handlersUsingRemote`, `connect.php`, `disconnect.php` and the folder `Q/`. The log names each
+  once. docs/websocket.md has the rules, and recommends the list.
+- **In a room, `init`, `join`, `leave`, `tick`, `destroy` and `shutdown` come from the server only,** and so does every
+  event whose name begins with `_`. Does your client send one of them inside a room? Give it another name, for example
+  `enter`.
+- **A namespace's `connect.php` decides who may send its events,** as docs/websocket.md says. By returning `false` it
+  refuses; what the client sends with the connection is in `$data`. A client without Socket.IO has no namespaces: events
+  beside a `connect.php` do not run for it.
+- **An event's name is a text of at most 128 characters,** and a message has at most 64 levels.
 - **Handlers of WebSocket events and of a task started in the panel run as the worker user,** as scripts and scheduled
   tasks do, where the server is started as root.
 
 ### Fixed
 
+- **`exit` in a handler of a page ends the page** with what it printed and its status, not with 500, and without fork
+  (Windows) not the server. A handler's file that does not define its function is named in the log, and the message of an
+  exception goes there, not to the visitor.
+- **Without fork (Windows), a page of a handler no longer has headers, cookies, the session, errors or PHP settings of
+  the page before it.** Your own globals and static properties keep their values there: see docs/routing.md.
+- **With `--app`, `http_response_code()` sets and tells the status,** as a status in `header()` does. The first ended the
+  request with 500, and of several only the first counted.
 - **A client that reads slowly no longer holds up the others.** Over HTTP/1.1 the server waited until such a client had
   taken an answer, once the answer was larger than what its connection takes at once (from a few hundred KB, depending on
   the system). Now the rest waits for that client alone, for scripts' answers, files and the server's own pages, over
