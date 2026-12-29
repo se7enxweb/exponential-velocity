@@ -257,10 +257,12 @@ for ($i = 0; $i < 20; ++$i) {
 $raw .= rest($c);
 check('a client that reads slowly, but reads, is not cut off', md5(body($raw)), md5(answer(1024)));
 fclose($c);
+// More than any system keeps for a socket: Linux may let that grow to many
+// megabytes (net.ipv4.tcp_wmem), and what is there has left the server.
 $held = array();
 for ($i = 0; $i < 3; ++$i) {
 	$held[$i] = slowClient($short);
-	fwrite($held[$i], request('/index.php?n=3072'));
+	fwrite($held[$i], request('/index.php?n=40960'));
 }
 usleep(400000);
 $c = stream_socket_client("tcp://127.0.0.1:$short");
@@ -270,7 +272,7 @@ fclose($c);
 rh_says('short', 'took nothing for 2s', 3);
 $ms = others($short);
 check('a client that takes nothing is let go after Q.webserver.timeout.send', $ms >= 0 and $ms < 1000, true);
-check('...and does not have its whole answer', strlen(rest($held[0])) < 3072 * 1024, true);
+check('...and does not have its whole answer', strlen(rest($held[0])) < 40960 * 1024, true);
 check('...which the server says', (bool) strpos(rh_log('short'), 'took nothing for 2s'), true);
 
 // ── The server is stopped ───────────────────────────────────────
