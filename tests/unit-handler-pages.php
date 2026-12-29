@@ -39,9 +39,14 @@ $put('t/open/get', 'echo "open";');
 // Answers the response cache may keep, one of them behind a validate.
 $put('t/kept/validate', 'if (empty($_SERVER["HTTP_X_KEY"])) { http_response_code(403); exit; }');
 foreach (array('kept', 'plain') as $p) $put("t/$p/get", 'Q_Response::header("Cache-Control: public, max-age=60"); echo "for you";');
+// The check as a hook of the page's event.
+$put('t/hooked/get', 'Q_Response::header("Cache-Control: public, max-age=60"); echo "for you";');
+file_put_contents("$base/handlers/t/check.php", '<?php function t_check(&$p, &$r) { if (empty($_SERVER["HTTP_X_KEY"])) { http_response_code(403); exit; } }');
 // Those that refuse, each in its way.
 $refuse = array('exits' => array('http_response_code(403); echo "no"; exit;', 403),
 	'throws' => array('throw new Exception("not you");', 500), 'sets' => array('http_response_code(403); echo "no";', 403),
+	'goes' => array('header("Location: /login"); return;', 302), 'leads' => array('Q_Response::header("Location: /login"); return;', 302),
+	'other' => array('header("Location: /login", true, 303); return;', 303), 'line' => array('header("HTTP/1.1 403 Forbidden"); return;', 403),
 	'moves' => array('http_response_code(302); Q_Response::header("Location: /elsewhere");', 302),
 	'says' => array('return false;', 403), 'broken' => array('', 500), 'user-list' => array('http_response_code(403); exit;', 403));
 $verbs = array('get', 'head', 'post', 'options', 'frob', 'response');
@@ -93,7 +98,7 @@ $ways = array('as is' => array(), 'preload' => array('handlers' => array('preloa
 	'--app' => array());
 $n = 0;
 foreach ($ways as $how => $c) {
-	$c += array('routes' => array('$module/$action' => new stdClass), 'webserver' => array('fallback' => array('handler' => 't/lost')));
+	$c += array('handlersBeforeEvent' => array('t/hooked/get' => array('t/check')), 'routes' => array('$module/$action' => new stdClass), 'webserver' => array('fallback' => array('handler' => 't/lost')));
 	$c['web'] = $secure + array('cache' => array('enabled' => true, 'dir' => "$base/cache$n"));
 	$GLOBALS['rh_extra_args'] = $secure ? array("--https-port=$tls") : array();
 	if ($how === '--app') $GLOBALS['rh_extra_args'][] = "--app=$base";
@@ -143,8 +148,10 @@ foreach ($ways as $how => $c) {
 		check("$how: HTTP/2 does not have these pages", array($status, $since()), array(404, ''));
 	}
 	// The cache is asked before the page. (Where there is fork, it keeps none of these.)
-	$got = array($ask('/t/kept', 'GET', "X-Key: a\r\n")[1], $ask('/t/kept', 'GET', "X-Key: a\r\n")[1], $ask('/t/kept')[0]);
-	check("$how: an answer behind a validate is not kept", $got, array('for you', 'for you', 403));
+	foreach (array('kept' => 'a validate', 'hooked' => 'a hook') as $p => $what) {
+		$got = array($ask("/t/$p", 'GET', "X-Key: a\r\n")[1], $ask("/t/$p", 'GET', "X-Key: a\r\n")[1], $ask("/t/$p")[0]);
+		check("$how: an answer behind $what is not kept", $got, array('for you', 'for you', 403));
+	}
 	if (!$fork) {
 		$since();
 		check("$how: one without is", array($ask('/t/plain')[1], $ask('/t/plain')[1], $since()), array('for you', 'for you', 't/plain/get'));
@@ -161,13 +168,14 @@ foreach (array('index', 'action') as $f) unlink("$app/web/$f.php");
 rename("$base/handlers", "$base/handlers.away");
 rename("$base/handlers.away/t", "$app/handlers/t");
 $GLOBALS['rh_extra_args'] = array("--app=$app");
-foreach (array('open' => 200) + array_map(function ($r) { return $r[1]; }, array_diff_key($refuse, array('moves' => 1, 'says' => 1))   /* the Platform ignores what validate returns */) as $page => $want) {
-	$port = rh_start($name = 'app' . ++$n, array('Q' => array('webserver' => array('fallback' => array('handler' => "t/$page")))), 2);
+foreach (array('' => array(), ', no transform' => array('compat' => array('skipSourceCodeTransform' => true))) as $how => $c)
+foreach (array('open' => 200) + array_map(function ($r) { return $r[1]; }, array_diff_key($refuse, array('says' => 1))   /* the Platform ignores what validate returns */) as $page => $want) {
+	$port = rh_start($name = 'app' . ++$n, array('Q' => $c + array('webserver' => array('fallback' => array('handler' => "t/$page")))), 2);
 	$since();
 	foreach (array('GET', 'HEAD', 'POST') as $method) {
 		if ($page === 'open' and $method !== 'GET') continue;
 		list($status, $body) = $ask('/not/there', $method, "Content-Length: 0\r\n");
-		check("Platform: $method, $page", array($status, strpos($body, 'secret'), $since()), array($want, false, $page === 'open' ? 't/open/get' : ''));
+		check("Platform$how: $method, $page", array($status, strpos($body, 'secret'), $since()), array($want, false, $page === 'open' ? 't/open/get' : ''));
 	}
 	rh_stop($GLOBALS['rh']['servers'][$name]);
 }

@@ -4866,7 +4866,7 @@ class Q_WebServer
 	 * one for the method, response.
 	 *
 	 * validate comes before every method, and refuses by an exit(), an
-	 * exception, a status of 300 or more, or by returning false: then neither
+	 * exception, a status of 300 or more, a Location, or by returning false: then neither
 	 * of the others runs. An exit() in one of the others ends the page there.
 	 * What is printed and the status set by then are the answer.
 	 * @method runHandlers
@@ -4899,6 +4899,7 @@ class Q_WebServer
 			// that name, if there is one, is another page's.
 			$ok = Q::event("$page/validate", $routed, !$has('validate'));
 			if ($status() >= 300) return 200;   // the one set is taken
+			foreach (self::getResponseHeaders() as $name => $_) if (strcasecmp($name, 'Location') === 0) return 302;
 			// The Platform does not look at what a validate returns.
 			if ($ok === false and method_exists('Q', 'handlerName')) {
 				if (!ob_get_length()) echo self::renderErrorPage(403);
@@ -4969,6 +4970,18 @@ class Q_WebServer
 			return strncasecmp($file, $dir, strlen($dir)) === 0;
 		}
 		return true;   // no file of that name
+	}
+
+	/** Whether something may refuse a request for this page: a validate, or what is attached to one of its events. */
+	private static function isChecked($page, $method)
+	{
+		if (self::isAppEvent("$page/validate")) return true;
+		foreach (array('validate', strtolower($method), 'response') as $what) {
+			foreach (array('handlersBeforeEvent', 'handlersAfterEvent') as $k) {
+				if (Q_Config::get('Q', $k, "$page/$what", null)) return true;
+			}
+		}
+		return false;
 	}
 
 	/** No handler for the method: 405 when the page has another, else there is no such page. */
@@ -5144,7 +5157,7 @@ class Q_WebServer
 		self::$lastStatus = $status;
 		// The cache is asked before the page, and so before its validate: an
 		// answer that one let through is not for the next visitor.
-		if (!self::isAppEvent("$module/$action/validate")) Q_WebServer_Cache::put($parsed, $response);
+		if (!self::isChecked("$module/$action", $method)) Q_WebServer_Cache::put($parsed, $response);
 		return false;
 	}
 
