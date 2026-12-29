@@ -250,8 +250,21 @@ $ok = 0; $got = array(); foreach ($res as $r) { if ($r[0] === 200) ++$ok; $got[]
 check('after a worker is killed, requests are still answered', $ok === 4 ? 4 : implode(' | ', $got), 4);
 check('...and the killed worker does not stay a zombie', waitFor(8, function () use ($spid) {
 	return children($spid)['Z'] === 0 ? true : children($spid)['Z']; }), true);
-check('...and the pool returns to its spare count', waitFor(10, function () use ($spid) {
-	$n = children($spid)['all']; return $n === 2 ? true : $n; }), true);
+$back = waitFor(10, function () use ($spid) {
+	$n = children($spid)['all']; return $n === 2 ? true : $n; });
+if ($back !== true) {
+	// Which process is one too many, and what it waits for.
+	$back = array('count' => $back);
+	foreach (glob('/proc/[0-9]*/stat') ?: array() as $f) {
+		$bits = explode(' ', substr($s = (string) @file_get_contents($f), strrpos($s, ')') + 2));
+		$c = (int) basename(dirname($f));
+		if ($s === '' or !in_array((int) $bits[1], array_merge(array($spid), array_filter(array((int) $bits[1]), 'isZygote')), true)) continue;
+		$back[] = "$c of $bits[1], state $bits[0], " . trim((string) @file_get_contents("/proc/$c/wchan")) . ', '
+			. round((float) @file_get_contents('/proc/uptime') - $bits[19] / 100) . ' s old' . (isZygote($c) ? ', the zygote' : '');
+	}
+	$back[] = substr((string) @file_get_contents("$base/dynamic.log"), -1200);
+}
+check('...and the pool returns to its spare count', $back, true);
 
 // ── Fixed: no spareWorkers is the old behaviour ─────────────────────────
 
