@@ -1419,6 +1419,8 @@ class Q_WebServer_Pool
 		stream_set_timeout($socket, 86400);
 		$handled = 0;
 		$errorRun = 0;
+		if (!class_exists('Q_WebServer_State', false)) require_once __DIR__ . '/State.php';
+		$putBack = Q_WebServer_State::phpSettings();
 
 		do {
 			// Read length-prefixed request
@@ -1619,6 +1621,7 @@ class Q_WebServer_Pool
 			if (function_exists('header_remove')) {
 				@header_remove();
 			}
+			$putBack();
 
 			// DB connections: flush transaction state. A persistent worker that
 			// serves request A (which starts a transaction) and then request B

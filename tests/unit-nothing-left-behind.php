@@ -16,7 +16,7 @@ list($base, $root) = rh_setup('nothing-left');
 mkdir("$base/ini");
 file_put_contents("$base/ini/no-fork.ini", "disable_functions=pcntl_fork\n");
 
-$both = array(   // a page of a handler, and a script
+$parts = array(
 	'a status' => 'http_response_code(418);',
 	'a status of Q_Response' => 'Q_Response::code(418);',
 	'the stream flag' => 'header("Content-Type: text/event-stream");',
@@ -40,8 +40,6 @@ $both = array(   // a page of a handler, and a script
 	'the superglobals' => '$_GET["who"] = $_POST["who"] = $_COOKIE["who"] = $_REQUEST["who"] = $_SERVER["WHO"] = "FIRST"; $_FILES["who"] = array(1);',
 	'the body' => 'file_get_contents("php://input");',
 	'an error that was silenced' => '@trigger_error("FIRST", E_USER_NOTICE);',
-);
-$pages = array(   // PHP's settings: a page of a handler
 	'the level of errors' => 'error_reporting(0);',
 	'the time zone' => 'date_default_timezone_set("Asia/Tokyo");',
 	'the locale' => 'setlocale(LC_TIME, "C.UTF-8", "C.utf8", "en_US.UTF-8", "POSIX");',
@@ -74,7 +72,6 @@ $write = function ($name, $code) use ($base, $root) {
 	file_put_contents("$root/$name.php", "<?php $code");
 };
 $write('read', $read);
-$parts = array_merge($both, $pages);
 $names = array();
 foreach ($parts as $what => $code) $write($names[$what] = 'p' . count($names), $code);
 
@@ -106,8 +103,8 @@ $other = function ($now, $clean) {
 $ways = array(
 	'a page, no fork' => array('/t/%s', $parts, false, array()),
 	'a page, no fork, no transform' => array('/t/%s', $parts, false, array('compat' => array('skipSourceCodeTransform' => true))),
-	'a script, no fork' => array('/%s.php', $both, false, array()),
-	'a script in a reused worker' => array('/%s.php', $both, true, array()),
+	'a script, no fork' => array('/%s.php', $parts, false, array()),
+	'a script in a reused worker' => array('/%s.php', $parts, true, array()),
 );
 $ways['a page, no fork, --app'] = array('/t/%s', $parts, false, array());
 $n = 0;

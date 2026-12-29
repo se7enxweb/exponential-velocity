@@ -4966,13 +4966,7 @@ class Q_WebServer
 	 */
 	private static function processSettings()
 	{
-		$reporting = error_reporting();
-		$zone = date_default_timezone_get();
-		$dir = getcwd();
-		$umask = umask();
-		$locale = setlocale(LC_ALL, 0);
-		$charset = function_exists('mb_internal_encoding') ? mb_internal_encoding() : null;
-		$xml = function_exists('libxml_use_internal_errors') ? libxml_use_internal_errors() : null;
+		$settings = Q_WebServer_State::phpSettings();
 		$statics = function () {
 			$all = array();
 			foreach (array('Q_Response', 'Q_Request', 'Q_Session') as $class) {
@@ -4988,17 +4982,8 @@ class Q_WebServer
 		foreach ($statics() as $name => $prop) {
 			try { $were[$name] = $prop->getValue(); } catch (\Throwable $e) { /* typed, and not set yet */ }
 		}
-		return function () use ($reporting, $zone, $dir, $umask, $locale, $charset, $xml, $statics, $were) {
-			error_reporting($reporting);
-			date_default_timezone_set($zone);
-			if ($dir !== false) @chdir($dir);
-			umask($umask);
-			if ($locale !== false and setlocale(LC_ALL, 0) !== $locale) setlocale(LC_ALL, $locale);
-			if ($charset !== null) mb_internal_encoding($charset);
-			if ($xml !== null) {
-				libxml_clear_errors();
-				libxml_use_internal_errors($xml);
-			}
+		return function () use ($settings, $statics, $were) {
+			$settings();
 			foreach ($statics() as $name => $prop) {
 				$known = true;
 				// A class the page loaded first starts as it is declared.

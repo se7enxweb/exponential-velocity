@@ -84,6 +84,39 @@ class Q_WebServer_State
 		self::$savedInput = null;
 	}
 
+	/**
+	 * PHP's settings as they are now, which a request may change and the
+	 * source transform does not follow: the level of errors, time zone,
+	 * directory, umask, locale, character set, libxml's errors and $_ENV.
+	 * @method phpSettings
+	 * @static
+	 * @return {callable} puts them back
+	 */
+	static function phpSettings()
+	{
+		$reporting = error_reporting();
+		$zone = date_default_timezone_get();
+		$dir = getcwd();
+		$umask = umask();
+		$locale = setlocale(LC_ALL, 0);
+		$charset = function_exists('mb_internal_encoding') ? mb_internal_encoding() : null;
+		$xml = function_exists('libxml_use_internal_errors') ? libxml_use_internal_errors() : null;
+		$env = $_ENV;
+		return function () use ($reporting, $zone, $dir, $umask, $locale, $charset, $xml, $env) {
+			error_reporting($reporting);
+			date_default_timezone_set($zone);
+			if ($dir !== false) @chdir($dir);
+			umask($umask);
+			if ($locale !== false and setlocale(LC_ALL, 0) !== $locale) setlocale(LC_ALL, $locale);
+			if ($charset !== null) mb_internal_encoding($charset);
+			if ($xml !== null) {
+				libxml_clear_errors();
+				libxml_use_internal_errors($xml);
+			}
+			$_ENV = $env;
+		};
+	}
+
 	/** Reset accumulated response state between requests. */
 	static function clear()
 	{
