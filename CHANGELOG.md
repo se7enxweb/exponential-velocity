@@ -67,6 +67,35 @@ edited down to what a reader actually needs.
 
 ## Unreleased
 
+## v0.0.5.1 — large uploads and large answers go through files instead of memory
+
+`composer update` is enough: a requirement of `~0.0.5.0` covers this version.
+
+### Changed
+
+- **Request bodies over 1 MB go to files on the disk while they arrive.** Uploads are no longer limited by PHP's
+  `memory_limit`, only by `post_max_size`, `Q.webserver.postMaxSize` and the disk. The files are in PHP's
+  `upload_tmp_dir` or the system's temporary directory (`Q.webserver.body.dir`), at most 10 GB together
+  (`Q.webserver.body.totalDisk`), and 512 MB of that disk stay free (`Q.webserver.body.keepFree`). **Is your temporary
+  directory in memory (tmpfs) or small? Set `Q.webserver.body.dir` to a directory on a disk before you upgrade.**
+- **A script that prints more than 1 MB without a buffer of its own and then reads it back** with `ob_get_contents()` or
+  `ob_get_length()` gets only the rest. With `ob_start()` of its own nothing changes.
+
+### Added
+
+- **Large answers of a script go to the client from a file.** An answer over 4 MB leaves the worker as soon as the script
+  is done, and a slow client no longer keeps it in the server's memory. That holds over HTTP/1.1 and HTTP/2, and for
+  scripts of `Q.webserver.cgi.patterns` and `Q.webserver.freshProcess.scripts` too. Over HTTP/1.1 a client that takes
+  nothing at all for 60 seconds is disconnected (`Q.webserver.timeout.send`).
+- **`php-cgi`, scripts in a process of their own and hosts of `Q.webserver.upstreams` read large bodies from the file.**
+
+### Fixed
+
+- **Over HTTP/2, a script matched by `Q.webserver.cgi.patterns` runs through php-cgi,** as over HTTP/1.1. It ran in a
+  worker before.
+- **A form whose fields do not fit into the memory of a worker is answered 413** instead of ending the worker.
+- **A large answer with status 204 or 304 is sent without its body.**
+
 ## v0.0.5.0 — php-cgi scripts and large downloads no longer hold up other requests, and `--app` works again
 
 **Does your own `composer.json` name this package?** Change the requirement to `~0.0.5.0`. One such as `~0.0.4.101` ends
