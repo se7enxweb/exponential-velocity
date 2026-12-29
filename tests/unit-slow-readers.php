@@ -66,6 +66,17 @@ function memory($name)
 		? (int) ($m[1] / 1024) : 0;
 }
 
+/**
+ * Wait until the workers have made $n answers to $path, however long that takes
+ * on this machine: before, others would wait for a worker and not for a reader.
+ */
+function made($name, $path, $n)
+{
+	$until = microtime(true) + 120;
+	while (($have = substr_count(rh_log($name), "GET $path ")) < $n and microtime(true) < $until) usleep(50000);
+	check("$n answers to $path are made", $have, $n);
+}
+
 /** Files without a name the server process has open: answers that wait there. */
 function files($name)
 {
@@ -154,7 +165,7 @@ for ($i = 0; $i < 24; ++$i) {
 	fwrite($readers[$i], request('/index.php?n=3584'));
 	if ($i % 4 === 3) usleep(150000);
 }
-usleep(1000000);
+made('slow', '/index.php?n=3584', 24);
 check('84 MB for 24 slow readers (HTTPS): some of it waits in files', files('slow') > 0, true);
 $ms = others($port);
 check(sprintf('...nobody waits for them (%.0f ms)', $ms), $ms >= 0 and $ms < 1000, true);
@@ -174,7 +185,7 @@ for ($i = 0; $i < 30; ++$i) {
 	$many[$i] = slowClient($port);
 	fwrite($many[$i], request('/index.php?n=10240'));
 }
-usleep(4000000);
+made('slow', '/index.php?n=10240', 30);
 $ms = others($port);
 $during = memory('slow');
 check(sprintf('30 slow readers of 10 MB: nobody waits for them (%.0f ms)', $ms), $ms >= 0 and $ms < 1000, true);
@@ -267,10 +278,10 @@ check('...which the server says', (bool) strpos(rh_log('short'), 'took nothing f
 if (function_exists('posix_kill')) {
 	$want = md5(answer(3072));
 	$stays = slowClient($port);
-	fwrite($stays, request('/index.php?n=3072'));
+	fwrite($stays, request('/index.php?n=3072&last'));
 	$c = slowClient($port);
-	fwrite($c, request('/index.php?n=3072'));
-	usleep(300000);
+	fwrite($c, request('/index.php?n=3072&last'));
+	made('slow', '/index.php?n=3072&last', 2);
 	posix_kill(rh_server_pid('slow'), 15);
 	usleep(300000);
 	check('a server that stops still sends what is on its way', md5(body(rest($c))), $want);
