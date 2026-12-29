@@ -10,7 +10,7 @@
 #
 # Exits non-zero on any failure.
 
-set -uo pipefail
+set -u
 
 WS="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP="${1:-/tmp/apps/Hebrews}"

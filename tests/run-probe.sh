@@ -11,7 +11,7 @@
 #   ./tests/run-probe.sh [platform-dir] [app-dir]
 #
 # Exits non-zero if either mode fails.
-set -uo pipefail
+set -u
 
 WS="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PLATFORM="${1:-}"

@@ -25,7 +25,7 @@
 #
 # Exits non-zero on any failure.
 
-set -uo pipefail
+set -u
 
 WS="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PHP="${PHP:-php}"

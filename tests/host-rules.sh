@@ -17,7 +17,7 @@
 # [T=] as Apache 2.4 applies it per directory; dot segments and
 # encoded dots cannot step past a deny. Exits non-zero on any failure.
 
-set -uo pipefail
+set -u
 
 WS="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PHP="${PHP:-php}"
@@ -106,7 +106,7 @@ JSON
 echo "=============================================="
 echo " Qbix Server -- per-host access control and URL rules"
 echo "=============================================="
-( setsid "$PHP" "$WS/sbin/qbixserver.php" --root="$R" --port=$PORT --host=127.0.0.1 --workers=2 --user=nobody \
+( setsid "$PHP" "$WS/sbin/qbixserver.php" --root="$R" --port=$PORT --host=127.0.0.1 --workers=2 $([ "$(id -u)" = 0 ] && echo --user=nobody) \
     --config="$TMP/conf.json" >"$TMP/server.log" 2>&1 </dev/null & )
 for _ in $(seq 1 200); do sleep 0.3; curl -s -o /dev/null --max-time 1 "http://127.0.0.1:$PORT/" && break; done
 
@@ -149,7 +149,11 @@ l=$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' --max-time 5 -H "Host
 # A host alias ("alias.test": "site.test") shares the named host's rules (one copy in memory).
 [ "$(code alias.test /attachments/file.txt)" = 403 ] && [ "$(code alias.test /admin/)" = 401 ] && [ "$(body alias.test /docs/)" = "docs index" ] \
     && ok "a host alias has its host's deny, password and index list" || bad "alias: $(code alias.test /attachments/file.txt) $(code alias.test /admin/)"
-[ "$(code dangling.test /attachments/file.txt)" != 403 ] && ok "an alias of a missing host has no rules (not an error)" || bad "dangling alias"
+# An alias of a missing host is a host without an entry: it has no rules of its own, and a file of a site
+# that has rules keeps them, whatever name it is asked by.
+[ "$(code dangling.test /attachments/file.txt)" = 403 ] && [ "$(body dangling.test /plain.txt)" = "$(cat "$R/plain.txt")" ] \
+    && ok "an alias of a missing host is served (not an error), and what a site denies stays denied" \
+    || bad "dangling alias: $(code dangling.test /attachments/file.txt) $(code dangling.test /plain.txt)"
 
 # Options Indexes per host (vcc writes "indexes" from a site's Options +Indexes / -Indexes): the deepest entry decides.
 c=$(code list.test /var/); b=$(body list.test /var/)

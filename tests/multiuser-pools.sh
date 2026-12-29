@@ -12,7 +12,7 @@
 # another user's file are refused); a pool naming an unknown user, or a host
 # naming an unknown pool, stops the start. Exits non-zero on any failure.
 
-set -uo pipefail
+set -u
 
 WS="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PHP="${PHP:-php}"

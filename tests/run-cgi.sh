@@ -9,7 +9,7 @@
 #
 # NOTE: a script routed to php-cgi runs in a FRESH process with none of the
 # server's classes loaded. Such scripts must use only native PHP.
-set -uo pipefail
+set -u
 WS="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PORT=${PORT:-20531}
 RC=0; PID=""

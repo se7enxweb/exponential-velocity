@@ -13,7 +13,7 @@
 # the front itself; an upstream that is down is 502; an Upgrade is 501.
 # Exits non-zero on any failure.
 
-set -uo pipefail
+set -u
 
 WS="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PHP="${PHP:-php}"

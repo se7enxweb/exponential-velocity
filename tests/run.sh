@@ -887,6 +887,16 @@ else
     ERRORS="${ERRORS}\n  unit tests failed — see above"
 fi
 
+# Access rules, rewrites and index files per host: a server of its own, with its own hosts.
+if [ "${1:-all}" != "--bench" ] && [ "${1:-all}" != "--bench-nginx" ]; then
+    if bash "$SCRIPT_DIR/host-rules.sh"; then
+        PASS=$((PASS + 1))
+    else
+        FAIL=$((FAIL + 1))
+        ERRORS="${ERRORS}\n  host-rules.sh failed — see above"
+    fi
+fi
+
 start_server
 
 case "${1:-all}" in
