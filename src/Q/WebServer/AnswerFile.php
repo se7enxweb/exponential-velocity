@@ -23,13 +23,7 @@ class Q_WebServer_AnswerFile
 	/** Answers up to this many bytes are handed over in memory. */
 	const LIMIT = 4194304;
 
-	/** What is read from the file and given to one fwrite(). */
-	const PIECE = 262144;
-
 	const NAME = '/^qbix-answer-(\d+)-(\d+)-[0-9a-f]{24}$/';
-
-	/** Answers being sent over HTTP/1.1, by socket. */
-	protected static $sending = array();
 
 	/**
 	 * A new file, for the worker to write to.
@@ -74,6 +68,7 @@ class Q_WebServer_AnswerFile
 	{
 		if (!is_string($name) or !preg_match(self::NAME, $name)) return null;
 		$path = self::path($name);
+		foreach (self::$later as $i => $old) if (@unlink($old)) unset(self::$later[$i]);
 		// "n": a pipe of that name must not hold the server up.
 		$h = @fopen($path, DIRECTORY_SEPARATOR === '/' ? 'rbn' : 'rb');
 		if (!$h) return null;
@@ -89,85 +84,6 @@ class Q_WebServer_AnswerFile
 
 	/** Files whose name could not be removed yet. */
 	protected static $later = array();
-
-	/**
-	 * Send an answer over HTTP/1.1 without holding up anybody else, then close
-	 * the connection.
-	 * @method send
-	 * @static
-	 * @param {resource} $client
-	 * @param {string} $head the status line and the headers, with the empty line
-	 * @param {resource} $file
-	 * @param {integer} $size
-	 */
-	static function send($client, $head, $file, $size)
-	{
-		$key = (int) $client;
-		stream_set_blocking($client, false);
-		self::$sending[$key] = array('client' => $client, 'file' => $file, 'left' => $size,
-			'out' => $head, 'at' => 0, 'moved' => microtime(true), 'w' => null, 't' => null);
-		self::$sending[$key]['w'] = Q_Evented::onWritable($client, function () use ($key) { self::pump($key); });
-		self::watch($key);
-	}
-
-	/** Q.webserver.timeout.send: how long a client may take nothing at all. */
-	protected static function watch($key)
-	{
-		$limit = max(1, (float) Q_Config::get('Q', 'webserver', 'timeout', 'send', 60));
-		self::$sending[$key]['t'] = Q_Evented::delay($limit, function () use ($key, $limit) {
-			if (!isset(self::$sending[$key])) return;
-			self::$sending[$key]['t'] = null;
-			if (microtime(true) - self::$sending[$key]['moved'] >= $limit) self::finish($key);
-			else self::watch($key);
-		});
-	}
-
-	protected static function pump($key)
-	{
-		if (!isset(self::$sending[$key])) return;
-		$s =& self::$sending[$key];
-		if ($s['at'] >= strlen($s['out'])) {
-			$s['at'] = 0;
-			$s['out'] = $s['left'] > 0 ? (string) fread($s['file'], min(self::PIECE, $s['left'])) : '';
-			$s['left'] -= strlen($s['out']);
-			if ($s['out'] === '') { self::finish($key); return; }
-		}
-		$n = @fwrite($s['client'], $s['at'] ? substr($s['out'], $s['at']) : $s['out']);
-		if ($n === false or ($n === 0 and feof($s['client']))) { self::finish($key); return; }
-		if ($n > 0) $s['moved'] = microtime(true);
-		$s['at'] += $n;
-		if ($s['at'] >= strlen($s['out']) and $s['left'] <= 0) self::finish($key);
-	}
-
-	protected static function finish($key)
-	{
-		$s = self::$sending[$key];
-		unset(self::$sending[$key]);
-		if ($s['w'] !== null) Q_Evented::cancel($s['w']);
-		if ($s['t'] !== null) Q_Evented::cancel($s['t']);
-		if (is_resource($s['file'])) fclose($s['file']);
-		if (is_resource($s['client'])) {
-			@stream_socket_shutdown($s['client'], STREAM_SHUT_WR);
-			@fclose($s['client']);
-		}
-		foreach (self::$later as $i => $path) if (@unlink($path)) unset(self::$later[$i]);
-	}
-
-	/** Whether any answer is still being sent. */
-	static function busy()
-	{
-		return (bool) self::$sending;
-	}
-
-	/** In a process forked to stay: these connections and files are the server's. */
-	static function closeAll()
-	{
-		foreach (self::$sending as $s) {
-			if (is_resource($s['file'])) @fclose($s['file']);
-			if (is_resource($s['client'])) Q_WebServer::releaseInherited($s['client']);
-		}
-		self::$sending = array();
-	}
 
 	/**
 	 * Remove what workers that are gone left behind: those of one that just

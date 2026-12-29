@@ -61,8 +61,8 @@ class Q_WebServer_Headers
 		/**
 	 * Write every byte of $data to $client, or fail.
 	 *
-	 * Delegates to Q_WebServer::writeAll(), which switches the stream to
-	 * blocking and loops until everything is out. This file was the one that
+	 * Delegates to Q_WebServer::send(), which has everything sent whatever
+	 * the socket takes at once. This file was the one that
 	 * never called it: it used bare fwrite() and discarded the count, so the
 	 * tail of a large response was dropped while Content-Length had already
 	 * promised it, and on TLS the half-written record left the framing out of
@@ -77,7 +77,7 @@ class Q_WebServer_Headers
 	static function writeAll($client, $data)
 	{
 		if (!is_resource($client)) return false;
-		return Q_WebServer::writeAll($client, $data);
+		return Q_WebServer::send($client, $data);
 	}
 
 /**
@@ -244,9 +244,8 @@ class Q_WebServer_Headers
 			$out .= "Set-Cookie: $ch\r\n";
 		}
 		if ($source and !$isHead) {
-			// Out of the list of connections, whose caller closes them.
-			unset(Q_WebServer::$clients[(int) $client]);
-			Q_WebServer_AnswerFile::send($client, $out . "\r\n", $source, $response['_length']);
+			Q_WebServer_Outbox::send($client, $out . "\r\n");
+			Q_WebServer_Outbox::sendFile($client, $source, $response['_length']);
 			return true;
 		}
 		self::writeAll($client, $out . "\r\n" . ($isHead ? '' : $body));
@@ -300,12 +299,7 @@ class Q_WebServer_Headers
 			self::writeAll($client, $out . "\r\n");
 
 			if ($isHead) return;
-			$fp = fopen($compressed['path'], 'rb');
-			while (!feof($fp)) {
-				$data = fread($fp, 65536);
-				if ($data === false || !self::writeAll($client, $data)) break;
-			}
-			fclose($fp);
+			Q_WebServer::sendFile($client, $compressed['path'], $compressed['size']);
 			return;
 		}
 
@@ -337,12 +331,7 @@ class Q_WebServer_Headers
 		self::writeAll($client, $out . "\r\n");
 
 		if ($isHead) return;
-		$fp = fopen($fsPath, 'rb');
-		while (!feof($fp)) {
-			$data = fread($fp, 65536);
-			if ($data === false || !self::writeAll($client, $data)) break;
-		}
-		fclose($fp);
+		Q_WebServer::sendFile($client, $fsPath, $size);
 	}
 
 	/**
