@@ -1984,6 +1984,11 @@ class Q_WebServer_Compat
 	 */
 	static function _http_response_code($code = null)
 	{
+		// The server's own status. The Platform's Q_Response::code() only sets
+		// one, and only the first time.
+		if (class_exists('Q_WebServer_State', false)) {
+			return Q_WebServer_State::responseCode($code === null ? null : (int) $code) ?: 200;
+		}
 		if ($code !== null) {
 			Q_Response::code($code);
 		}

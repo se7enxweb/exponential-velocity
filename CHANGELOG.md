@@ -118,6 +118,7 @@ Read these before you upgrade. The first three concern servers that run scripts 
 - **`exit` in a handler of a page ends the page** with what it printed and its status, not with 500, and without fork
   (Windows) not the server. A handler's file that does not define its function is named in the log, and the message of an
   exception goes there, not to the visitor.
+- **With `--app`, `http_response_code()` sets and tells the status.** It ended the request with 500.
 - **A client that reads slowly no longer holds up the others.** Over HTTP/1.1 the server waited until such a client had
   taken an answer, once the answer was larger than what its connection takes at once (from a few hundred KB, depending on
   the system). Now the rest waits for that client alone, for scripts' answers, files and the server's own pages, over
