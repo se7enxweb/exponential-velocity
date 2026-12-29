@@ -46,10 +46,10 @@ $config = array('Q' => array(
 		),
 	),
 ));
-// workers=0: the main process forks per request, so the 502/504 reaper and the
-// timeout killer -- which read $workerPids -- run here, as in production's
-// in-process mode. (A pool takes a different, untouched path.)
-$port = rh_start('m5xx', $config, 0);
+// The page is a handler's (fallback.handler), for which the main process forks:
+// the 502/504 reaper and the timeout killer -- which read $workerPids -- run
+// here. (A script goes to the pool, which takes a different path.)
+$port = rh_start('m5xx', $config, 2);
 
 $SESSION_502 = 'SECRETSESSION502deadbeef';
 $SESSION_504 = 'SECRETSESSION504deadbeef';
