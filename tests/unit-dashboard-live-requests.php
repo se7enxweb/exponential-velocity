@@ -91,7 +91,11 @@ if (!function_exists('stream_socket_pair')) {
 		$raw = stream_get_contents($pair[1]);
 		fclose($pair[1]);
 		$len = unpack('N', substr($raw, 0, 4))[1];
-		return json_decode(substr($raw, 4, $len), true);
+		$msg = json_decode(substr($raw, 4, $len), true);
+		// The body follows the JSON as the bytes it is, _raw of them.
+		if (isset($msg['_raw'])) $msg['body'] = substr($raw, 4 + $len, $msg['_raw']);
+		unset($msg['_raw']);
+		return $msg;
 	};
 	$with = $read(2621440);
 	check('a measured peak travels as _mem', $with['_mem'] ?? null, 2621440);

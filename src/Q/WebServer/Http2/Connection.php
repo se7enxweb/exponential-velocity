@@ -173,6 +173,7 @@ class Q_WebServer_Http2_Connection
 	 */
 	function __construct($socket, $handler)
 	{
+		if (!class_exists('Q_WebServer_Body')) require_once dirname(__DIR__) . '/Body.php';
 		$this->socket = $socket;
 		$this->handler = $handler;
 		$this->inbound = new Q_WebServer_Http2_Hpack();
@@ -524,7 +525,8 @@ class Q_WebServer_Http2_Connection
 
 		$this->streams[$stream] = array(
 			'headerBlock' => $payload,
-			'body'        => '',
+			// Q_WebServer_Body, from the first byte of a body on
+			'body'        => null,
 			'sendWindow'  => $this->initialSendWindow,
 			'endStream'   => (bool) ($frame['flags'] & $F::FLAG_END_STREAM),
 			'headers'     => null,
@@ -590,16 +592,28 @@ class Q_WebServer_Http2_Connection
 		}
 		// A body announced larger than the application accepts is refused
 		// before any of it is kept.
-		if ($this->maxRequestBody > 0) {
-			foreach ((array) $list as $pair) {
-				if ($pair[0] === 'content-length' and ctype_digit((string) $pair[1])
-					and (int) $pair[1] > $this->maxRequestBody
-				) {
-					return $this->refuseBody($stream);
-				}
-			}
+		foreach ((array) $list as $pair) {
+			if ($pair[0] !== 'content-length' or !ctype_digit((string) $pair[1])) continue;
+			$status = $this->judgeBody((int) $pair[1], (int) $pair[1]);
+			if ($status) return $this->refuseBody($stream, $status);
 		}
 		return true;
+	}
+
+	/**
+	 * Whether a body of $size bytes can be taken, $more of them new: 0, or
+	 * the status to refuse it with.
+	 *
+	 * @method judgeBody
+	 * @param {integer} $size
+	 * @param {integer} $more
+	 * @return {integer}
+	 */
+	protected function judgeBody($size, $more)
+	{
+		if ($this->maxRequestBody > 0 and $size > $this->maxRequestBody) return 413;
+		if (!Q_WebServer_Body::fits($size)) return 413;
+		return Q_WebServer_Body::room($more) ? 0 : 503;
 	}
 
 	/**
@@ -608,19 +622,24 @@ class Q_WebServer_Http2_Connection
 	 * RFC 9113 section 8.1 describes for a response sent before the request
 	 * is complete. Only this stream ends; the connection carries on.
 	 *
+	 * 503 in its place when the body would fit, but not beside all the others
+	 * the server holds just now (Q_WebServer_Body).
+	 *
 	 * @method refuseBody
 	 * @param {integer} $stream
+	 * @param {integer} [$status=413]
 	 * @return {boolean}
 	 */
-	protected function refuseBody($stream)
+	protected function refuseBody($stream, $status = 413)
 	{
 		$this->streams[$stream]['refused'] = true;
-		$this->streams[$stream]['body'] = '';
+		$this->streams[$stream]['body'] = null;
 		$this->streams[$stream]['resetWhenSent'] = true;
 		$this->respond($stream, array(
-			'status' => 413,
-			'headers' => array('content-type' => 'text/plain; charset=utf-8'),
-			'body' => 'Payload Too Large',
+			'status' => $status,
+			'headers' => array('content-type' => 'text/plain; charset=utf-8')
+				+ ($status === 503 ? array('retry-after' => '5') : array()),
+			'body' => $status === 503 ? 'Service Unavailable' : 'Payload Too Large',
 		));
 		return true;
 	}
@@ -666,20 +685,25 @@ class Q_WebServer_Http2_Connection
 			return false;
 		}
 
-		$this->streams[$stream]['body'] .= $payload;
+		if ($this->streams[$stream]['body'] === null) {
+			$this->streams[$stream]['body'] = new Q_WebServer_Body();
+		}
+		$body = $this->streams[$stream]['body'];
 
 		// Over the application's limit -- a body sent without a
-		// content-length, or longer than it said: refused on this stream.
-		if ($this->maxRequestBody > 0
-			and strlen($this->streams[$stream]['body']) > $this->maxRequestBody
-		) {
+		// content-length, or longer than it said -- or more than there is
+		// room for: refused on this stream.
+		$status = $this->judgeBody($body->size + strlen($payload), strlen($payload));
+		if (!$status and !$body->append($payload)) $status = 503;
+		if ($status) {
+			unset($body);
 			$this->creditDiscarded($frame);
-			return $this->refuseBody($stream);
+			return $this->refuseBody($stream, $status);
 		}
 
 		// A body is held whole before the application sees it, so its size is
 		// a memory cost this process pays on the peer's say-so.
-		if (strlen($this->streams[$stream]['body']) > $this->limits['bodySize']) {
+		if ($this->maxRequestBody <= 0 and $body->size > $this->limits['bodySize']) {
 			$this->goaway(Q_WebServer_Http2_Frame::ENHANCE_YOUR_CALM);
 			return false;
 		}
@@ -717,9 +741,14 @@ class Q_WebServer_Http2_Connection
 			'scheme'  => 'https',
 			'authority' => '',
 			'headers' => array(),
-			'body'    => $state['body'],
+			'body'    => $state['body'] ? $state['body']->contents() : '',
+			// Holds the body's share of what all bodies may take until the
+			// request is over.
+			'_body'   => $state['body'],
 			'stream'  => $stream,
 		);
+
+		$this->streams[$stream]['body'] = $state['body'] = null;
 
 		foreach ((array) $state['headers'] as $pair) {
 			list($name, $value) = $pair;

@@ -53,6 +53,13 @@ class Q_WebServer
 	}
 
 	/**
+	 * How much one fwrite() is given. A socket takes what its buffer has room
+	 * for, so handing over all that is left each time copied the whole rest of
+	 * a large message for every few hundred kilobytes that went out.
+	 */
+	const WRITE_PIECE = 262144;
+
+	/**
 	 * Write a string to a stream socket in full, looping over partial writes.
 	 *
 	 * PHP's fwrite() on a stream socket is NOT guaranteed to write the entire
@@ -88,7 +95,7 @@ class Q_WebServer
 		$written = 0;
 		$ok = true;
 		while ($written < $length) {
-			$chunk = @fwrite($stream, substr($data, $written));
+			$chunk = @fwrite($stream, substr($data, $written, self::WRITE_PIECE));
 			if ($chunk === false || $chunk === 0) {
 				$ok = false;
 				break;
@@ -157,7 +164,7 @@ class Q_WebServer
 		$written = 0;
 		$deadline = microtime(true) + $timeout;
 		while ($written < $length) {
-			$n = @fwrite($stream, substr($data, $written));
+			$n = @fwrite($stream, substr($data, $written, self::WRITE_PIECE));
 			if ($n === false) return false;
 			if ($n === 0) {
 				// The buffer is full. Wait for the reader to drain it.
@@ -1548,6 +1555,7 @@ class Q_WebServer
 				'headers' => $request['headers'],
 				'rawHeaders' => array(),
 				'body' => $request['body'],
+				'_body' => $request['_body'] ?? null,
 				'httpVersion' => '2',
 				// HTTP/2 is only served over TLS here. Without these the worker
 				// set no HTTPS variable and the application rendered every
@@ -2735,17 +2743,6 @@ class Q_WebServer
 
 
 	/**
-	 * Whether a buffer holds a COMPLETE request (headers plus, for methods
-	 * that carry one, the whole body). Used to decide if another socket read
-	 * is needed. Checking only for "\r\n\r\n" treats a partially-received
-	 * POST as finished, which truncates bodies larger than one read.
-	 *
-	 * @method requestComplete
-	 * @static
-	 * @param {string} $buf
-	 * @return {boolean}
-	 */
-	/**
 	 * Where a request's headers end, allowing for bare LF line endings.
 	 *
 	 * Only "\r\n\r\n" was recognised. A client sending bare LF -- which some
@@ -2850,112 +2847,6 @@ class Q_WebServer
 		return null;
 	}
 
-	static function requestComplete($buf, $key = null)
-	{
-		$sepLen = 0;
-		$headerEnd = self::headerEnd($buf, $sepLen);
-		if ($headerEnd === false) return false;
-		if ($buf[0] !== 'P') return true;   // only POST/PUT/PATCH carry a body
-		// The same reading of the head, and of a chunked body, as
-		// onClientData() makes. When the two disagreed -- a chunked body
-		// whose data contained "\r\n0\r\n" -- this said "complete", the read
-		// was skipped, onClientData() said "not yet", and nothing ever read
-		// the rest.
-		$head = substr($buf, 0, $headerEnd);
-		if (preg_match('/^transfer-encoding:[ \t]*[^\r\n]*chunked/im', $head)) {
-			$scan = self::chunkedScan($key, $buf, $headerEnd + $sepLen);
-			// A malformed or oversized body is "complete" in the sense that
-			// matters here: there is nothing more to wait for before it is
-			// answered.
-			return $scan['error'] or $scan['end'] !== null
-				or (self::$maxPostSize > 0 and $scan['decoded'] > self::$maxPostSize);
-		}
-		$cl = 0;
-		if (preg_match('/^content-length:[ \t]*(\d+)/im', $head, $m)) $cl = (int) $m[1];
-		if ($cl <= 0) return true;
-		if (self::$maxPostSize > 0 and $cl > self::$maxPostSize) return true;
-		return (strlen($buf) - $headerEnd - $sepLen) >= $cl;
-	}
-
-	/**
-	 * How far a chunked body has arrived: the bytes it decodes to so far,
-	 * and the offset in the buffer just past its end once the last chunk and
-	 * any trailers are in.
-	 *
-	 * Measured incrementally. The buffer only grows while one request is
-	 * being read, so the scan resumes where it stopped rather than walking a
-	 * body of many small chunks from the start on every read. $key is the
-	 * connection whose progress is kept; null scans without keeping any.
-	 *
-	 * @method chunkedScan
-	 * @static
-	 * @param {integer|null} $key
-	 * @param {string} $buf the whole buffer, head included
-	 * @param {integer} $start the offset where the body begins
-	 * @return {array} decoded (int), end (int|null), error (bool)
-	 */
-	static function chunkedScan($key, $buf, $start)
-	{
-		$state = ($key !== null and isset(self::$chunkScans[$key])
-			and self::$chunkScans[$key]['start'] === $start)
-			? self::$chunkScans[$key]
-			: array('start' => $start, 'pos' => $start, 'decoded' => 0,
-				'trailers' => false, 'end' => null, 'error' => false);
-		$len = strlen($buf);
-		while ($state['end'] === null and !$state['error']) {
-			$nl = strpos($buf, "\n", $state['pos']);
-			if ($nl === false) {
-				// A size line or trailer line longer than any real one is not
-				// going to end.
-				if ($len - $state['pos'] > 4096) $state['error'] = true;
-				break;
-			}
-			$line = rtrim(substr($buf, $state['pos'], $nl - $state['pos']), "\r");
-			if ($state['trailers']) {
-				// After the last chunk: trailer fields, ended by an empty line.
-				$state['pos'] = $nl + 1;
-				if ($line === '') $state['end'] = $state['pos'];
-				continue;
-			}
-			// chunk-size [; chunk-ext]
-			$size = trim(strtok($line, ';'));
-			if ($size === '' or strlen($size) > 15 or !ctype_xdigit($size)) {
-				$state['error'] = true;
-				break;
-			}
-			$n = hexdec($size);
-			if ($n === 0) {
-				$state['trailers'] = true;
-				$state['pos'] = $nl + 1;
-				continue;
-			}
-			// Counted as soon as it is announced, so a body is refused on the
-			// chunk that takes it over the limit rather than after it arrives.
-			$dataEnd = $nl + 1 + $n;
-			$state['announced'] = $n;
-			if ($dataEnd + 1 > $len) break;
-			// The chunk's own CRLF (or LF).
-			if ($buf[$dataEnd] === "\r") {
-				if ($dataEnd + 2 > $len) break;
-				if ($buf[$dataEnd + 1] !== "\n") { $state['error'] = true; break; }
-				$state['pos'] = $dataEnd + 2;
-			} elseif ($buf[$dataEnd] === "\n") {
-				$state['pos'] = $dataEnd + 1;
-			} else {
-				$state['error'] = true;
-				break;
-			}
-			$state['decoded'] += $n;
-			unset($state['announced']);
-		}
-		if ($key !== null) self::$chunkScans[$key] = $state;
-		return array(
-			'decoded' => $state['decoded'] + ($state['announced'] ?? 0),
-			'end' => $state['end'],
-			'error' => $state['error'],
-		);
-	}
-
 	/**
 	 * Keep the connection's read deadline right for where the request is.
 	 *
@@ -3006,18 +2897,24 @@ class Q_WebServer
 	 *
 	 * @method refuseBody
 	 * @static
+	 * The same way out for a body there is no room for just now, among all the
+	 * others the server holds (Q_WebServer_Body): 503 with Retry-After.
+	 *
 	 * @param {resource} $client
 	 * @param {integer} $key
+	 * @param {integer} [$status=413] or 503
 	 */
-	static function refuseBody($client, $key)
+	static function refuseBody($client, $key, $status = 413)
 	{
 		if (isset(self::$timeoutWatchers[$key])) {
 			Q_Evented::cancel(self::$timeoutWatchers[$key]);
 			unset(self::$timeoutWatchers[$key]);
 		}
-		unset(self::$chunkScans[$key]);
-		self::sendResponse($client, 413, 'Payload Too Large',
-			'text/plain; charset=utf-8', array('Connection' => 'close'));
+		unset(self::$incoming[$key]);
+		$extra = array('Connection' => 'close');
+		if ($status === 503) $extra['Retry-After'] = '5';
+		self::sendResponse($client, $status, $status === 503 ? 'Service Unavailable' : 'Payload Too Large',
+			'text/plain; charset=utf-8', $extra);
 		if (!is_resource($client) or !isset(self::$clients[$key])) {
 			self::closeClient($key);
 			return;
@@ -3072,6 +2969,30 @@ class Q_WebServer
 			function () use ($key) { Q_WebServer::closeClient($key); });
 	}
 
+	/**
+	 * Read from a client again soon, after the other connections' turn. For
+	 * TLS: fread() returns at most one record (16KB), and records after it sit
+	 * in OpenSSL's buffer where stream_select() cannot see them, so a
+	 * connection left with something unread there would never be woken for it.
+	 *
+	 * @method readMore
+	 * @static
+	 * @param {resource} $client
+	 */
+	static function readMore($client)
+	{
+		$key = (int) $client;
+		if (!empty(self::$readAgain[$key])) return;
+		self::$readAgain[$key] = true;
+		Q_Evented::defer(function () use ($client, $key) {
+			unset(Q_WebServer::$readAgain[$key]);
+			if (is_resource($client)) Q_WebServer::onClientData($client);
+		});
+	}
+
+	/** Connections readMore() has promised a turn. */
+	static $readAgain = array();
+
 	static function onClientData($client)
 	{
 		$key = (int) $client;
@@ -3100,115 +3021,127 @@ class Q_WebServer
 
 		self::$clientState[$key] = 'reading';
 
-		// Check if we already have a complete request from pipelining.
-		//
-		// Headers alone are NOT enough: a large POST arrives over several TCP
-		// segments, so after the first read the buffer holds "\r\n\r\n" plus a
-		// partial body. Treating that as pipelined skipped the next fread(),
-		// and the loop then returned waiting for bytes it had stopped reading
-		// -- so any body larger than one 64KB read was silently truncated.
-		// Only skip the read when the FULL body is already buffered.
-		$buf = self::$buffers[$key] ?? '';
-		$havePipelined = ($buf !== '' && self::requestComplete($buf, $key));
+		// Whether more may be waiting that select() cannot see (see readMore()).
+		$again = false;
 
-		if (!$havePipelined) {
-			$chunk = @fread($client, 65536);
-			if ($chunk === false || $chunk === '') {
-				self::closeClient($key);
-				return;
-			}
-			self::$buffers[$key] .= $chunk;
-			// Drain what TLS has already decrypted: fread() returns at most
-			// one record (16KB), and records after it sit in OpenSSL's buffer
-			// where stream_select() cannot see them -- a body spanning several
-			// records stopped arriving after the first. Non-blocking, so the
-			// read that finds nothing returns '' at once.
-			for ($reads = 0; $reads < 1024; ++$reads) {
-				$more = @fread($client, 65536);
-				if ($more === false or $more === '') break;
-				self::$buffers[$key] .= $more;
+		if (!isset(self::$incoming[$key])) {
+			// The head first. A request that came in behind the last one may
+			// be here already; otherwise read, but no more than a head and the
+			// start of a body: a body goes where bodies go, piece by piece,
+			// and what follows a request waits in the socket.
+			$sepLen = 0;
+			$headerEnd = self::headerEnd(self::$buffers[$key] ?? '', $sepLen);
+			if ($headerEnd === false) {
+				for ($reads = 0; $reads < 2; ++$reads) {
+					$chunk = @fread($client, 65536);
+					if ($chunk === false or $chunk === '') {
+						if ($reads === 0 and ($chunk === false or feof($client))) {
+							self::closeClient($key);
+							return;
+						}
+						break;
+					}
+					self::$buffers[$key] .= $chunk;
+				}
+				$again = $reads === 2;
+				$headerEnd = self::headerEnd(self::$buffers[$key], $sepLen);
 			}
 			$buf = self::$buffers[$key];
-		}
-
-		// Wait for complete headers
-		$sepLen = 0;
-		$headerEnd = self::headerEnd($buf, $sepLen);
-		if ($headerEnd === false) {
-			if (strlen($buf) > 65536) {
-				self::closeClient($key);
-				return;
-			}
-			// The first bytes of a request on a kept-alive connection end
-			// its idle wait: from here the headers have the read timeout to
-			// arrive, counted once, so a client trickling them in cannot hold
-			// the connection open for ever.
-			self::armRequestTimer($key, 'head');
-			return;
-		}
-
-		// A message whose length is declared twice, and differently, has no
-		// single answer to where it ends. Refusing is what stops the two ends
-		// of a chain disagreeing about it.
-		$fault = self::framingFault(substr($buf, 0, $headerEnd));
-		if ($fault !== null) {
-			self::sendResponse($client, 400, 'Bad Request: ' . $fault);
-			self::closeClient($key);
-			return;
-		}
-
-		// Wait for complete body on POST/PUT/PATCH
-		$firstChar = $buf[0];
-		$chunkedEnd = null;
-		$bodyLen = 0;
-		if ($firstChar === 'P') { // POST, PUT, PATCH all start with P
-			// Read from the head only, and only as whole header lines: the
-			// body is the client's data, and a body that merely contains the
-			// text "content-length: 99999999" or "transfer-encoding: chunked"
-			// -- an uploaded log file, say -- used to be read as framing.
-			$head = substr($buf, 0, $headerEnd);
-			$isChunked = (bool) preg_match('/^transfer-encoding:[ \t]*[^\r\n]*chunked/im', $head);
-			$cl = 0;
-			if (preg_match('/^content-length:[ \t]*(\d+)/im', $head, $m)) {
-				$cl = (int) $m[1];
-			}
-			// Respect PHP's post_max_size (default 8M), as soon as the head
-			// says how big the body is, before any of the body is kept. 0 is
-			// PHP's own spelling of "no limit".
-			$limit = self::$maxPostSize;
-			if ($limit > 0 and $cl > $limit) {
-				self::refuseBody($client, $key);
-				return;
-			}
-			if ($isChunked) {
-				// A chunked body says its size one chunk at a time, so it is
-				// measured as it arrives: refused the moment it passes the
-				// limit, and complete exactly where its last chunk and
-				// trailers end -- not wherever "\r\n0\r\n" first happens to
-				// appear inside the data.
-				$scan = self::chunkedScan($key, $buf, $headerEnd + $sepLen);
-				if ($scan['error']) {
-					self::sendResponse($client, 400, 'Bad Request: malformed chunked body',
-						'text/plain; charset=utf-8', array('Connection' => 'close'));
+			if ($headerEnd === false) {
+				if (strlen($buf) > 65536) {
 					self::closeClient($key);
 					return;
 				}
-				if ($limit > 0 and $scan['decoded'] > $limit) {
-					self::refuseBody($client, $key);
-					return;
-				}
-				if ($scan['end'] === null) {
-					self::armRequestTimer($key, 'body');
-					return;
-				}
-				$chunkedEnd = $scan['end'];
-			} elseif ($cl > 0) {
-				if (strlen($buf) - $headerEnd - $sepLen < $cl) {
-					self::armRequestTimer($key, 'body');
-					return;
-				}
-				$bodyLen = $cl;
+				if ($buf === '') return;   // nothing yet: a kept-alive one goes on waiting
+				// The first bytes of a request on a kept-alive connection end
+				// its idle wait: from here the headers have the read timeout to
+				// arrive, counted once, so a client trickling them in cannot hold
+				// the connection open for ever.
+				self::armRequestTimer($key, 'head');
+				return;
 			}
+
+			// A message whose length is declared twice, and differently, has no
+			// single answer to where it ends. Refusing is what stops the two ends
+			// of a chain disagreeing about it.
+			$head = substr($buf, 0, $headerEnd);
+			$fault = self::framingFault($head);
+			if ($fault !== null) {
+				self::sendResponse($client, 400, 'Bad Request: ' . $fault);
+				self::closeClient($key);
+				return;
+			}
+
+			// A body on POST/PUT/PATCH, which all start with P. Its framing is
+			// read from the head only, and only as whole header lines: the
+			// body is the client's data, and a body that merely contains the
+			// text "content-length: 99999999" or "transfer-encoding: chunked"
+			// -- an uploaded log file, say -- used to be read as framing.
+			if ($buf[0] === 'P') {
+				$isChunked = (bool) preg_match('/^transfer-encoding:[ \t]*[^\r\n]*chunked/im', $head);
+				$cl = 0;
+				if (preg_match('/^content-length:[ \t]*(\d+)/im', $head, $m)) {
+					$cl = (int) $m[1];
+				}
+				if ($isChunked or $cl > 0) {
+					// PHP's post_max_size (default 8M) applies as soon as the head
+					// says how big the body is, before any of it is kept; 0 is
+					// PHP's own spelling of "no limit". A chunked body says its
+					// size one chunk at a time and is refused on the chunk that
+					// passes the limit.
+					$rest = (string) substr($buf, $headerEnd + $sepLen);
+					$buf = self::$buffers[$key] = '';
+					$incoming = self::$incoming[$key] = new Q_WebServer_Incoming(
+						$head . "\r\n\r\n", $isChunked ? null : $cl, (int) self::$maxPostSize);
+					if ($rest !== '') $incoming->feed($rest);
+					unset($rest);
+				}
+			}
+		}
+
+		$sent = null;   // the body of this request, once it is whole
+		if (isset(self::$incoming[$key])) {
+			$incoming = self::$incoming[$key];
+			// A piece at a time, and not for ever: the other connections have
+			// their turn after each few megabytes of this one.
+			for ($reads = 0; !$incoming->done and !$incoming->fault; ++$reads) {
+				if ($reads === 64) {
+					self::armRequestTimer($key, 'body');
+					self::readMore($client);
+					return;
+				}
+				$chunk = @fread($client, 65536);
+				if ($chunk === false or ($chunk === '' and feof($client))) {
+					self::closeClient($key);
+					return;
+				}
+				if ($chunk === '') {
+					self::armRequestTimer($key, 'body');
+					return;
+				}
+				$incoming->feed($chunk);
+			}
+			if ($incoming->fault === 400) {
+				self::sendResponse($client, 400, 'Bad Request: malformed chunked body',
+					'text/plain; charset=utf-8', array('Connection' => 'close'));
+				self::closeClient($key);
+				return;
+			}
+			if ($incoming->fault) {
+				self::refuseBody($client, $key, $incoming->fault);
+				return;
+			}
+			unset(self::$incoming[$key]);
+			$sent = $incoming->body;
+			$head = $incoming->head;
+			// What came after the body is the next request's.
+			$buf = self::$buffers[$key] = $incoming->left;
+			$consumed = 0;
+			unset($incoming);
+			$again = true;
+		} else {
+			$head .= "\r\n\r\n";
+			$consumed = $headerEnd + $sepLen;
 		}
 
 		// Cancel read timeout (request received)
@@ -3216,15 +3149,21 @@ class Q_WebServer
 			Q_Evented::cancel(self::$timeoutWatchers[$key]);
 			unset(self::$timeoutWatchers[$key]);
 		}
-		unset(self::$timerKind[$key], self::$chunkScans[$key]);
-
-		// Calculate consumed bytes for pipelining support. A chunked body
-		// ends where its scan found the end; counting only the head left the
-		// whole body behind as if it were the next request on the connection.
-		$consumed = $chunkedEnd !== null ? $chunkedEnd : $headerEnd + $sepLen + $bodyLen;
+		unset(self::$timerKind[$key]);
 
 		$start = microtime(true);
-		$parsed = self::parseRequest($buf);
+		$parsed = self::parseRequest($head);
+		if ($sent !== null) {
+			$parsed['body'] = $sent->contents();
+			// Held as long as the request is: its share of what all bodies
+			// may take is given back when the request is over.
+			$parsed['_body'] = $sent;
+			if (isset($parsed['headers']['transfer-encoding'])) {
+				unset($parsed['headers']['transfer-encoding']);
+				$parsed['headers']['content-length'] = (string) $sent->size;
+			}
+			unset($sent);
+		}
 
 		// Parse cookies into $parsed for auth checks in parent process
 		$parsed['cookies'] = self::parseCookieHeader(
@@ -3269,8 +3208,7 @@ class Q_WebServer
 		}
 
 		// Reject oversized headers (>64KB total)
-		$headerEnd = strpos($buf, "\r\n\r\n");
-		if ($headerEnd > 65536) {
+		if (strlen($head) > 65540) {
 			self::sendResponse($client, 431, 'Request Header Fields Too Large',
 				'text/plain; charset=utf-8', array('Connection' => 'close'));
 			self::closeClient($key);
@@ -3430,9 +3368,10 @@ class Q_WebServer
 
 			// If there's already a complete request in the buffer, process it now
 			if ($leftover !== '' && strpos($leftover, "\r\n\r\n") !== false) {
-				Q_Evented::defer(function () use ($client) {
-					Q_WebServer::onClientData($client);
-				});
+				self::readMore($client);
+			} elseif ($again) {
+				// Not read to the end above, so bytes may be waiting.
+				self::readMore($client);
 			}
 		} else {
 			self::closeClient($key);
@@ -8621,7 +8560,7 @@ WORKER;
 		}
 		unset(self::$buffers[$key], self::$clientInfo[$key],
 			self::$keepAliveCount[$key], self::$clientState[$key],
-			self::$timerKind[$key], self::$chunkScans[$key], self::$drainUntil[$key]);
+			self::$timerKind[$key], self::$incoming[$key], self::$drainUntil[$key]);
 	}
 
 	/**
@@ -8705,8 +8644,8 @@ WORKER;
 	private static $timeoutWatchers = array();  // key => evented timer id
 	/** @var array key => what the timer above is waiting for: head, body, keepalive, linger */
 	private static $timerKind = array();
-	/** @var array key => how far a chunked request body has been scanned */
-	private static $chunkScans = array();
+	/** @var array key => the request whose body is arriving (Q_WebServer_Incoming) */
+	private static $incoming = array();
 	/** @var array key => when a refused request's connection is closed at the latest */
 	private static $drainUntil = array();
 	static $clientState = array();     // key => 'reading'|'waiting'|'idle'
