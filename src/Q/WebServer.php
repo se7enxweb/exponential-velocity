@@ -4862,6 +4862,62 @@ class Q_WebServer
 	}
 
 	/**
+	 * For a page that runs in the server's own process (no fork): what it may
+	 * change for the pages after it, as it is now. These are PHP's settings,
+	 * which the source transform does not follow, and the static properties of
+	 * the classes that describe one request, such as the errors in
+	 * Q_Response. The application's own globals and static properties stay:
+	 * see docs/routing.md.
+	 * @method processSettings
+	 * @static
+	 * @private
+	 * @return {callable} puts all of it back
+	 */
+	private static function processSettings()
+	{
+		$reporting = error_reporting();
+		$zone = date_default_timezone_get();
+		$dir = getcwd();
+		$umask = umask();
+		$locale = setlocale(LC_ALL, 0);
+		$charset = function_exists('mb_internal_encoding') ? mb_internal_encoding() : null;
+		$xml = function_exists('libxml_use_internal_errors') ? libxml_use_internal_errors() : null;
+		$statics = function () {
+			$all = array();
+			foreach (array('Q_Response', 'Q_Request', 'Q_Session') as $class) {
+				if (!class_exists($class, false)) continue;
+				foreach ((new \ReflectionClass($class))->getProperties(\ReflectionProperty::IS_STATIC) as $prop) {
+					$all[$class . '::' . $prop->getName()] = Q_WebServer_Snapshot::reach($prop);
+				}
+			}
+			return $all;
+		};
+		if (!class_exists('Q_WebServer_Snapshot', false)) require_once __DIR__ . '/WebServer/Snapshot.php';
+		$were = array();
+		foreach ($statics() as $name => $prop) {
+			try { $were[$name] = $prop->getValue(); } catch (\Throwable $e) { /* typed, and not set yet */ }
+		}
+		return function () use ($reporting, $zone, $dir, $umask, $locale, $charset, $xml, $statics, $were) {
+			error_reporting($reporting);
+			date_default_timezone_set($zone);
+			if ($dir !== false) @chdir($dir);
+			umask($umask);
+			if ($locale !== false and setlocale(LC_ALL, 0) !== $locale) setlocale(LC_ALL, $locale);
+			if ($charset !== null) mb_internal_encoding($charset);
+			if ($xml !== null) {
+				libxml_clear_errors();
+				libxml_use_internal_errors($xml);
+			}
+			foreach ($statics() as $name => $prop) {
+				$known = true;
+				// A class the page loaded first starts as it is declared.
+				$value = array_key_exists($name, $were) ? $were[$name] : Q_WebServer_Snapshot::declaredDefault($prop, $known);
+				if ($known) try { $prop->setValue(null, $value); } catch (\Throwable $e) { /* not of its type */ }
+			}
+		};
+	}
+
+	/**
 	 * Run the handlers of a page, each of which may be missing: validate, the
 	 * one for the method, response.
 	 *
@@ -5025,7 +5081,7 @@ class Q_WebServer
 
 		// Set up superglobals
 		$parsed['_scriptPath'] = ''; // no script — handler-based
-		$saved = array($_SERVER, $_GET, $_POST, $_REQUEST, $_COOKIE);
+		$saved = array($_SERVER, $_GET, $_POST, $_REQUEST, $_COOKIE, $_ENV);
 		$_SERVER['REQUEST_METHOD'] = $parsed['method'];
 		$_SERVER['REQUEST_URI'] = $parsed['uri'];
 		$_SERVER['QUERY_STRING'] = $parsed['query'];
@@ -5120,10 +5176,11 @@ class Q_WebServer
 
 		self::dropOutputBuffers();
 		header_remove();
-		http_response_code(200);
+		@http_response_code(200);
 		ob_start();
 		$status = 200;
 		$headers = $cookies = array();
+		$putBack = self::processSettings();
 
 		try {
 			list($status, $headers) = self::transformed(function () use ($module, $action, $method, $routed, &$cookies) {
@@ -5152,7 +5209,8 @@ class Q_WebServer
 
 		$body = ob_get_clean();
 		header_remove();
-		list($_SERVER, $_GET, $_POST, $_REQUEST, $_COOKIE) = $saved;
+		list($_SERVER, $_GET, $_POST, $_REQUEST, $_COOKIE, $_ENV) = $saved;
+		$putBack();
 
 		$_method = $parsed['method'] ?? 'GET';
 		$response = compact('status', 'body', 'headers', 'cookies', '_method');
