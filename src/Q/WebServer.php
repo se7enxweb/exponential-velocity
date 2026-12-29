@@ -4985,6 +4985,8 @@ class Q_WebServer
 	static function preloadHandlers()
 	{
 		if (!Q_Config::get('Q', 'handlers', 'preload', false)) return;
+		// In app mode Q is the Platform's class, which loads a handler when it is first used.
+		if (!method_exists('Q', 'preload')) return;
 		$load = function () { Q::preload(); };
 		if (self::canFork() and Q_Config::get('Q', 'compat', 'skipSourceCodeTransform', false)) return $load();
 		self::transformed($load, true);

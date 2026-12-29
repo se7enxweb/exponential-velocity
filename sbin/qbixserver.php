@@ -1247,9 +1247,7 @@ if (!Q_Config::get('Q', 'compat', 'skipSourceCodeTransform', false)) {
 }
 
 // Preload handlers if configured (Q.handlers.preload: true)
-if (method_exists('Q', 'preload')) {
-	Q_WebServer::preloadHandlers();
-}
+Q_WebServer::preloadHandlers();
 
 // CLI flag overrides
 if (!empty($opts['hotreload'])) {
