@@ -144,6 +144,27 @@ foreach (array('' => $port, ' (HTTPS)' => $httpsPort) as $how => $to) foreach (a
 	fclose($c);
 }
 
+// ── More than all of them may take in memory, each one below its own bound ──
+// TLS wants to see the very bytes again it could not send, also after the rest
+// of the answer has moved from memory to a file.
+$want = md5(answer(3584));
+$readers = array();
+for ($i = 0; $i < 24; ++$i) {
+	$readers[$i] = slowClient($httpsPort);
+	fwrite($readers[$i], request('/index.php?n=3584'));
+	if ($i % 4 === 3) usleep(150000);
+}
+usleep(1000000);
+check('84 MB for 24 slow readers (HTTPS): some of it waits in files', files('slow') > 0, true);
+$ms = others($port);
+check(sprintf('...nobody waits for them (%.0f ms)', $ms), $ms >= 0 and $ms < 1000, true);
+$whole = 0;
+foreach ($readers as $c) {
+	if (md5(body(rest($c))) === $want) ++$whole;
+	fclose($c);
+}
+check('...and every answer arrives whole', $whole, 24);
+
 // ── Many at once ────────────────────────────────────────────────
 
 $want = md5(answer(10240));

@@ -1023,7 +1023,7 @@ class Q_WebServer_Compat
 	 * @param string $filePath Original file path (for cache key)
 	 * @return string Transformed source
 	 */
-	static function transformSource($source, $filePath = '')
+	static function transformSource($source, $filePath = '', $keepExit = false)
 	{
 		// Check cache first
 		if ($filePath) {
@@ -1060,7 +1060,7 @@ class Q_WebServer_Compat
 			// never reach the T_STRING branch below and have to be handled
 			// here. "exit;" and "die;" take no parentheses, so the call has
 			// to supply them; "exit(1)" and "die('x')" bring their own.
-			if ($token[0] === T_EXIT) {
+			if ($token[0] === T_EXIT and !$keepExit) {
 				$p = $i - 1;
 				while ($p >= 0 and is_array($tokens[$p])
 				and $tokens[$p][0] === T_WHITESPACE) $p--;
@@ -1162,6 +1162,27 @@ class Q_WebServer_Compat
 		}
 
 		return $result;
+	}
+
+	/**
+	 * Whether a file is part of the server. Every exit there means the process
+	 * -- a child that has done its work, a refused start -- and never a
+	 * request, so it stays an exit. tests/unit-forked-processes.php
+	 * keeps the list, and fails when there is a new one.
+	 * @method isOwnFile
+	 * @static
+	 * @param {string} $path
+	 * @return {boolean}
+	 */
+	static function isOwnFile($path)
+	{
+		static $own = null;
+		if ($own === null) $own = array_unique(array(dirname(__DIR__) . DIRECTORY_SEPARATOR,
+			(realpath(dirname(__DIR__)) ?: dirname(__DIR__)) . DIRECTORY_SEPARATOR));
+		foreach ($own as $dir) {
+			if (strncmp($path, $dir, strlen($dir)) === 0) return true;
+		}
+		return false;
 	}
 
 	/**
@@ -1642,6 +1663,9 @@ class Q_WebServer_Compat
 
 			$mtime = $file->getMTime();
 			$size = $file->getSize();
+
+			// Transformed when it is loaded, and not the way the others are.
+			if (self::isOwnFile($path)) continue;
 
 			// Size as well as mtime, because a modification within the same
 			// second is invisible to mtime alone and an edit that changes the
@@ -4603,7 +4627,8 @@ class Q_WebServer_CompatFileWrapper
 			$mtimeBefore = $stat ? (int) $stat['mtime'] : (int) @filemtime($realPath);
 			$source = self::readWhole($realPath);
 			if ($source !== false) {
-				$transformed = Q_WebServer_Compat::transformSource($source, '');
+				$transformed = Q_WebServer_Compat::transformSource($source, '',
+					Q_WebServer_Compat::isOwnFile($realPath));
 				if ($transformed !== $source) {
 					Q_WebServer_Compat::saveCache($realPath, $transformed, $mtimeBefore);
 					$this->buffer = $transformed;

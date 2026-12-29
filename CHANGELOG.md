@@ -133,6 +133,12 @@ Read these before you upgrade. The first three concern servers that run scripts 
 - **A slow sender has a time.** After 30 seconds of silence (`Q.webserver.timeout.read`), or in all after 300 seconds
   (`Q.webserver.timeout.body`) and one second more for each 32 KB received (`Q.webserver.body.minRate`), the answer is 408.
 - **`Transfer-Encoding` other than `chunked` is answered 501,** and in an HTTP/1.0 request 400.
+- **At most 64 handler pages (`Q.routes`, `fallback.handler`) run at once,** each in its process
+  (`Q.webserver.maxProcesses`, `0` for no limit). Further requests wait, up to 512 of them (`Q.webserver.maxWaiting`)
+  and for 10 seconds (`Q.webserver.waitTimeout`); then the answer is 503 with `Retry-After`. Requests for php-cgi wait
+  in the same way.
+- **Handlers of WebSocket events and of a task started in the panel run as the worker user,** as scripts and scheduled
+  tasks do, where the server is started as root.
 
 ### Fixed
 
@@ -156,10 +162,15 @@ Read these before you upgrade. The first three concern servers that run scripts 
   request now has a process of its own, at most `Q.webserver.cgi.processes` (16) of them running a script at once. At
   the limit the visitor is answered 504, and the script and the programs it started get SIGTERM and, a second later,
   SIGKILL. Without `pcntl` and `posix` (Windows) the server still waits for the script, up to the limit.
-- **A connection that carried a static file over 1 MB is counted as closed as soon as it is handed on.** A process of
-  its own sends such a file and ends the connection, but the server counted it as open for the keep-alive time (15
-  seconds), so many large downloads in that time reached `Q.webserver.maxConnections` and other requests were answered
-  503.
+- **A task of your own under `Q.scheduler` no longer leaves a process behind with every run.** This happened when the
+  server was started from its PHP files, not from the archive: the process did not end after the task, went on as a
+  second server and ran the task as well, so their number doubled with every run. The server's own files keep PHP's
+  `exit` now, and every process it starts beside its event loop ends when its work is done, whatever happens in it.
+- **A static file over 1 MB is sent by the server itself,** as its reader takes it, and no longer by a process of its
+  own for each download. The connection stays open for the next request, and counts for `Q.webserver.maxConnections`
+  until the answer has left. That now holds for every answer over HTTP/1.1.
+- **A handler page that runs longer than `Q.webserver.requestTimeout` is answered 504** instead of a closed connection.
+  Its status, size and time are in the access log.
 - **Such a script may write before it has read its input, or never read it.** Input and output are passed on together.
 - **Request headers become CGI variables as RFC 3875 names them, on every path that runs PHP.** `Proxy` is not passed on
   as `HTTP_PROXY`, and a header with an underscore in its name no longer replaces the one with a dash. A php-cgi script

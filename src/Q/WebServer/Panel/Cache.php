@@ -606,12 +606,8 @@ class Q_WebServer_Panel_Cache
 			$results = $work();
 			return array('warmed' => true, 'url' => $url, 'host' => $host, 'results' => $results);
 		}
-		$pid = (class_exists('Q_WebServer_Fork') and Q_WebServer_Fork::available()) ? Q_WebServer_Fork::fork() : -1;
-		if ($pid === 0) {
-			try { $work(); } catch (\Throwable $e) {}
-			if (function_exists('posix_kill')) posix_kill(getmypid(), SIGKILL);
-			exit(0);
-		}
+		$pid = (class_exists('Q_WebServer_Fork') and Q_WebServer_Fork::available())
+			? Q_WebServer_Fork::start(function () use ($work) { $work(); }, array('name' => 'cache warm-up', 'quiet' => true)) : -1;
 		if ($pid < 0 or $pid === false) {
 			return array('status' => 501, 'error' => 'Warming needs process forking (pcntl), which this PHP does not have.');
 		}

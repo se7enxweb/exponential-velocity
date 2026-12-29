@@ -542,12 +542,8 @@ class Q_WebSocket
 		$pair = stream_socket_pair($pf, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
 		if (!$pair) return;
 
-		$pid = pcntl_fork();
-		if ($pid === -1) { fclose($pair[0]); fclose($pair[1]); return; }
-
-		if ($pid === 0) {
+		$pid = Q_WebServer_Fork::start(function () use ($pair, $socketKey, $path) {
 			// ── CHILD: connection message loop ──
-			fclose($pair[0]);
 			$pipe = $pair[1];
 			Q_Socket::$_pipe = $pipe;
 
@@ -618,8 +614,8 @@ class Q_WebSocket
 				Q_Socket::flush();
 			}
 			fclose($pipe);
-			exit(0);
-		}
+		}, array('keep' => array($pair[1]), 'name' => 'WebSocket worker', 'drop' => true));
+		if (!$pid or $pid < 0) { fclose($pair[0]); fclose($pair[1]); return; }
 
 		// ── PARENT ──
 		fclose($pair[1]);
@@ -731,12 +727,8 @@ class Q_WebSocket
 		$tick = isset($config['tick']) ? (int) $config['tick'] : 0;
 		$params = $config['_params'] ?? array();
 
-		$pid = pcntl_fork();
-		if ($pid === -1) { fclose($pair[0]); fclose($pair[1]); return; }
-
-		if ($pid === 0) {
+		$pid = Q_WebServer_Fork::start(function () use ($pair, $handler, $tick, $roomName, $params) {
 			// ── CHILD: room message loop ──
-			fclose($pair[0]);
 			$pipe = $pair[1];
 			Q_Socket::$_pipe = $pipe;
 
@@ -846,8 +838,8 @@ class Q_WebSocket
 			Q_Socket::flush();
 
 			fclose($pipe);
-			exit(0);
-		}
+		}, array('keep' => array($pair[1]), 'name' => 'WebSocket room', 'drop' => true));
+		if (!$pid or $pid < 0) { fclose($pair[0]); fclose($pair[1]); return; }
 
 		// ── PARENT ──
 		fclose($pair[1]);

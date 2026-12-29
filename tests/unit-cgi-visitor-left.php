@@ -7,6 +7,7 @@
  *   B. A visitor who leaves (the connection closed, the HTTP/2 stream reset):
  *      the script ends at its next output, one after ignore_user_abort(true)
  *      and the input of one are not cut short, a request that waited never runs.
+ *   C. A request that waits longer than Q.webserver.waitTimeout is answered 503.
  *
  *   php tests/unit-cgi-visitor-left.php
  */
@@ -179,4 +180,22 @@ usleep(500000);
 $left = 0;
 foreach (rh_children($parent) as $pid => $state) if ($state === 'Z') ++$left;
 check('B. no zombie stays', $left, 0);
+
+// ── C ── The place is taken for longer than a request may wait.
+rh_stop($GLOBALS['rh']['servers']['left']);
+$c['Q']['webserver'] = array('waitTimeout' => 1) + $c['Q']['webserver'];
+$c['Q']['webserver']['cgi']['processes'] = 1;
+$port = rh_start('wait', $c, 2);
+$long = stream_socket_client("tcp://127.0.0.1:$port");
+fwrite($long, "GET /cgi-talk.php?id=c HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+check('C. a script has the only place', $is('c', 'start'), true);
+check('C. waiting for too long: 503', rh_get($port, '/cgi-bare.php?s=200&n=3', 10)['status'], 503);
+if ($s = $h2()) {
+	fwrite($s, $request(new Q_WebServer_Http2_Hpack(), 1, 'GET', '/cgi-bare.php?s=200&n=3'));
+	check('C. ...over HTTP/2 too', $answer($s, 1)[0], '503');
+	check('C. ...and the connection goes on', $is('c', 'end', 6.0), true);
+	fwrite($s, $request(new Q_WebServer_Http2_Hpack(), 3, 'GET', '/cgi-bare.php?s=200&n=3'));
+	check('C. ...with an answer once the place is free', $answer($s, 3), array('200', '3', 'yes', 3, true));
+	fclose($s);
+}
 rh_finish();

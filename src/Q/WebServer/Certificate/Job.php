@@ -45,16 +45,13 @@ class Q_WebServer_Certificate_Job
 		$state = self::state($stateFile);
 		if (!$force and !empty($state['nextAttempt']) and time() < $state['nextAttempt']) return false;
 		self::write($stateFile, array('running' => true, 'started' => time()) + $state);
-		$pid = (class_exists('Q_WebServer_Fork') and Q_WebServer_Fork::available()) ? Q_WebServer_Fork::fork() : -1;
+		$pid = (class_exists('Q_WebServer_Fork') and Q_WebServer_Fork::available())
+			? Q_WebServer_Fork::start(function () use ($stateFile, $work) { self::finish($stateFile, $work); },
+				array('name' => "certificate job $name", 'quiet' => true)) : -1;
 		if ($pid > 0) {
 			self::$pids[$name] = $pid;
 			Q_WebServer_Certificate_Events::emit('job', array('name' => $name, 'pid' => $pid));
 			return true;
-		}
-		if ($pid === 0) {
-			self::finish($stateFile, $work);
-			if (function_exists('posix_kill')) posix_kill(getmypid(), SIGKILL);
-			exit(0);
 		}
 		self::finish($stateFile, $work);
 		return true;

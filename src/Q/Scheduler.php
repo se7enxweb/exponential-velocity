@@ -153,22 +153,13 @@ class Q_Scheduler
 			return;
 		}
 
-		$pid = pcntl_fork();
-		if ($pid === 0) {
-			// CHILD
-			if (class_exists('Q_WebServer_RunAs', false)) Q_WebServer_RunAs::dropOrExit('scheduled task');
+		$pid = Q_WebServer_Fork::start(function () use ($handler, $name) {
 			$result = null;
-			try {
-				Q::event($handler, array('task' => $name, 'scheduled' => true), false, false, $result);
-			} catch (\Throwable $e) {
-				// Task failed — log but don't crash
-				fwrite(STDERR, date('H:i:s') . " scheduler: $name failed: " . $e->getMessage() . "\n");
-			}
-			exit(0);
-		} elseif ($pid > 0) {
+			Q::event($handler, array('task' => $name, 'scheduled' => true), false, false, $result);
+		}, array('name' => "scheduled task $name", 'drop' => true));
+		if ($pid > 0) {
 			// PARENT — track for timeout enforcement
 			Q_WebServer::$workerPids[$pid] = microtime(true);
-			pcntl_waitpid($pid, $st, WNOHANG);
 		}
 	}
 }
