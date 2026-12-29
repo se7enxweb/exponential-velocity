@@ -49,7 +49,11 @@ if (!preg_match('/\n\tstatic function writeFully\(.*?\n\t\}\n/s', $wsSrc, $m)) {
 	fwrite(STDERR, "  FAIL - writeFully() not found in src/Q/WebServer.php\n");
 	exit(1);
 }
-eval('class T { ' . $m[0] . ' }');
+if (!preg_match('/\n\tconst WRITE_PIECE = \d+;/', $wsSrc, $piece)) {
+	fwrite(STDERR, "  FAIL - WRITE_PIECE not found in src/Q/WebServer.php\n");
+	exit(1);
+}
+eval('class T { ' . $piece[0] . $m[0] . ' }');
 
 function pair()
 {

@@ -79,21 +79,38 @@ composer require "se7enxweb/exponential-velocity:~0.0.5.0"
 **Does Exponential bring it along** (through `se7enxweb/exponential-php-floor`)? Then `composer update` is enough. It
 takes floor 1.1.21, 1.2.20 or 1.3.22, the one for your PHP, and with it this version.
 
-This release starts the 0.0.5 line; the next ones are 0.0.5.1, 0.0.5.2 and so on. Settings, commands and paths stay as
-they are in 0.0.4.101.
+This release starts the 0.0.5 line; the next ones are 0.0.5.1, 0.0.5.2 and so on. Existing settings, commands and paths
+keep their names.
 
 ### Changed
 
-Read these before you upgrade, if the server runs scripts through php-cgi (`Q.webserver.cgi.patterns`):
+Read these before you upgrade. The first three concern servers that run scripts through php-cgi
+(`Q.webserver.cgi.patterns`), the others every server:
 
 - **A script is stopped after 30 seconds.** That limit was in the settings before, but it was not kept. A script that
   needs longer needs a higher `Q.webserver.cgi.timeout`, or `0` for no limit.
 - **At most 16 of these scripts run at once** (`Q.webserver.cgi.processes`).
 - **A script no longer sees `HTTP_PROXY`, `HTTP_CONTENT_TYPE` and `HTTP_CONTENT_LENGTH`.** Type and length are in
   `CONTENT_TYPE` and `CONTENT_LENGTH`.
+- **All request bodies the server is receiving or holding count against one total:** `Q.webserver.body.totalMemory`, by
+  default a quarter of PHP's `memory_limit` (256 MB without one). Three quarters of that is for bodies over 64 KB. A
+  larger upload than this share is answered 413, and one there is no room for at the moment 503 with `Retry-After`. With
+  `memory_limit` at 1 GB the largest upload is therefore 192 MB, at 128 MB it is 24 MB. **Do your visitors upload larger
+  files? Raise `memory_limit`, or `totalMemory` with it, before you upgrade.** `post_max_size` and
+  `Q.webserver.postMaxSize` hold as before.
+- **A slow sender has a time.** After 30 seconds of silence (`Q.webserver.timeout.read`), or in all after 300 seconds
+  (`Q.webserver.timeout.body`) and one second more for each 32 KB received (`Q.webserver.body.minRate`), the answer is 408.
+- **`Transfer-Encoding` other than `chunked` is answered 501,** and in an HTTP/1.0 request 400.
 
 ### Fixed
 
+- **Large uploads need far less memory and hold up other requests less.** A body is handed to the worker as it is, not
+  as escaped text, and is not copied again with every piece that arrives. Many at once are answered 503 instead of
+  taking the server past its memory limit. A quarter of the total is kept for small bodies, so a form is taken while
+  large uploads fill the rest.
+- **A request with any method may have a body.** `Content-Length` and `Transfer-Encoding` say whether one follows, for
+  `GET`, `DELETE` and `LOCK` as for `POST`, and the script is given it.
+- **A worker that ends in the middle of a request is answered 502** instead of a closed connection.
 - **`--app` starts again with a current Qbix Platform**, whose event loop class has no name to show in the start banner. The
   server's signed identity works there too. The automatic check of this mode now fails when something in it does.
 - **A script run through php-cgi (`Q.webserver.cgi.patterns`) no longer holds up other requests, and its time limit is
