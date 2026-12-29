@@ -3072,30 +3072,44 @@ class Q_WebServer
 				return;
 			}
 
-			// A body on POST/PUT/PATCH, which all start with P. Its framing is
-			// read from the head only, and only as whole header lines: the
-			// body is the client's data, and a body that merely contains the
-			// text "content-length: 99999999" or "transfer-encoding: chunked"
-			// -- an uploaded log file, say -- used to be read as framing.
-			if ($buf[0] === 'P') {
-				$isChunked = (bool) preg_match('/^transfer-encoding:[ \t]*[^\r\n]*chunked/im', $head);
-				$cl = 0;
-				if (preg_match('/^content-length:[ \t]*(\d+)/im', $head, $m)) {
-					$cl = (int) $m[1];
+			// Whether a body follows is said by the framing, never by the
+			// method (RFC 9112, section 6): any request may have one, and what
+			// is not taken as this request's body would be read as the next
+			// request. Read from the head only, and only as whole header
+			// lines: a body that merely contains the text "content-length:
+			// 99999999" -- an uploaded log file, say -- is the client's data.
+			$isChunked = false;
+			if (preg_match_all('/^transfer-encoding[ \t]*:([^\r\n]*)/im', $head, $m)) {
+				// The one coding this server takes apart is "chunked". Any other
+				// leaves the end of the body unknown, so nothing after it can be
+				// trusted, and HTTP/1.0 has no such header at all.
+				$coding = strtolower(trim(implode(',', $m[1]), " \t"));
+				$old = (bool) preg_match('#^[^\r\n]* HTTP/1\.0[ \t]*(\r|$)#', $head);
+				if ($coding !== 'chunked' or $old) {
+					self::sendResponse($client, $old ? 400 : 501, $old ? 'Bad Request: Transfer-Encoding in HTTP/1.0'
+						: 'Not Implemented: Transfer-Encoding other than chunked',
+						'text/plain; charset=utf-8', array('Connection' => 'close'));
+					self::closeClient($key);
+					return;
 				}
-				if ($isChunked or $cl > 0) {
-					// PHP's post_max_size (default 8M) applies as soon as the head
-					// says how big the body is, before any of it is kept; 0 is
-					// PHP's own spelling of "no limit". A chunked body says its
-					// size one chunk at a time and is refused on the chunk that
-					// passes the limit.
-					$rest = (string) substr($buf, $headerEnd + $sepLen);
-					$buf = self::$buffers[$key] = '';
-					$incoming = self::$incoming[$key] = new Q_WebServer_Incoming(
-						$head . "\r\n\r\n", $isChunked ? null : $cl, (int) self::$maxPostSize);
-					if ($rest !== '') $incoming->feed($rest);
-					unset($rest);
-				}
+				$isChunked = true;
+			}
+			$cl = 0;
+			if (preg_match('/^content-length[ \t]*:[ \t]*(\d+)/im', $head, $m)) {
+				$cl = (int) $m[1];
+			}
+			if ($isChunked or $cl > 0) {
+				// PHP's post_max_size (default 8M) applies as soon as the head
+				// says how big the body is, before any of it is kept; 0 is
+				// PHP's own spelling of "no limit". A chunked body says its
+				// size one chunk at a time and is refused on the chunk that
+				// passes the limit.
+				$rest = (string) substr($buf, $headerEnd + $sepLen);
+				$buf = self::$buffers[$key] = '';
+				$incoming = self::$incoming[$key] = new Q_WebServer_Incoming(
+					$head . "\r\n\r\n", $isChunked ? null : $cl, (int) self::$maxPostSize);
+				if ($rest !== '') $incoming->feed($rest);
+				unset($rest);
 			}
 		}
 
@@ -4047,7 +4061,7 @@ class Q_WebServer
 		$nodeKey = (int) $client;
 		if (isset(Q_WebServer_Node::$replay[$nodeKey])) {
 			unset(Q_WebServer_Node::$replay[$nodeKey]);
-		} elseif (($node = Q_WebServer_Node::target($parsed)) !== null) {
+		} elseif (!isset($parsed['_body']) and ($node = Q_WebServer_Node::target($parsed)) !== null) {
 			$raw = (string) (self::$buffers[$nodeKey] ?? '');
 			$ip = (string) (self::$clientInfo[$nodeKey]['ip'] ?? '');
 			$count = max(0, (int) (self::$keepAliveCount[$nodeKey] ?? 1) - 1);
