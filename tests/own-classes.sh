@@ -88,7 +88,7 @@ serve() {
     PORTS+=("$port")
     ( setsid "$PHP" ${PHP_ARGS:-} "$e/sbin/qbixserver.php" --root="$d" --project-root=none --port=$port \
         --host=127.0.0.1 --workers=2 --config="$d/site.conf" ${QBIX_ARGS:-} >"$d/server.log" 2>&1 </dev/null & )
-    for _ in $(seq 1 40); do
+    for _ in $(seq 1 150); do
         sleep 0.4
         curl -s -o /dev/null --max-time 2 "http://127.0.0.1:$port/s.txt" 2>/dev/null && break
     done

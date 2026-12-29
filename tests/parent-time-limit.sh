@@ -59,7 +59,7 @@ echo
     --root="$ROOT" --port=$PORT --workers=2 --pid="$TMP/server.pid" \
     --config="$TMP/conf.json" >"$TMP/server.log" 2>&1 </dev/null & )
 
-for _ in $(seq 1 40); do
+for _ in $(seq 1 200); do
     sleep 0.3
     curl -s -o /dev/null --max-time 2 "http://127.0.0.1:$PORT/t.php" 2>/dev/null && break
 done

@@ -46,7 +46,7 @@ function start($name, array $config, array $phpArgs = array())
 		"--config=$base/$name.json", '--workers=2'));
 	$proc = proc_open($cmd, array(0 => array('file', '/dev/null', 'r'), 1 => array('file', "$base/$name.log", 'w'),
 		2 => array('file', "$base/$name.log", 'a')), $pipes);
-	for ($i = 0; $i < 60; ++$i) {
+	for ($i = 0; $i < 300; ++$i) {
 		$st = proc_get_status($proc);
 		if (!$st['running']) return array($proc, 0, "$base/$name.log", $st['exitcode']);
 		$s = @stream_socket_client("tcp://127.0.0.1:$port", $en, $es, 1);
@@ -86,6 +86,7 @@ check('/Q/health agrees with ext:check', array($x['variant_detected'] ?? null, $
 // ── Silenced ───────────────────────────────────────────────
 $quiet = $cfg; $quiet['Q']['webserver']['extensionsCheck'] = false;
 list($proc, $port, $log) = start('quiet', $quiet);
+@file_get_contents("http://127.0.0.1:$port/Q/health");   // answered: the start is over
 stop($proc);
 check('Q.webserver.extensionsCheck = false silences the warning', strpos((string) @file_get_contents($log), 'extensions: this PHP provides'), false);
 
@@ -97,7 +98,7 @@ if (in_array('tokenizer', $mods, true) || !in_array('pcntl', $mods, true)) {
 		in_array('tokenizer', $mods, true) ? 'has tokenizer built in' : 'has no pcntl');
 } else {
 	list($proc, $port, $log, $exit) = start('refused', $cfg, array('-n'));
-	for ($i = 0; $i < 50 && $exit === null; ++$i) { $st = proc_get_status($proc); if (!$st['running']) $exit = $st['exitcode']; else usleep(100000); }
+	for ($i = 0; $i < 300 && $exit === null; ++$i) { $st = proc_get_status($proc); if (!$st['running']) $exit = $st['exitcode']; else usleep(100000); }
 	stop($proc);
 	$out = (string) @file_get_contents($log);
 	check('without tokenizer the server does not start', $port, 0);

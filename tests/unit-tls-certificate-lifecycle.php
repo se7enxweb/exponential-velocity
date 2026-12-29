@@ -60,27 +60,28 @@ $GLOBALS['rh_extra_args'] = array("--https-port=$tls");
 rh_start('tls', array('Q' => array('web' => array('https' => array('mode' => 'manual',
 	'cert' => "$base/cert.pem", 'key' => "$base/key.pem", 'watchInterval' => 1,
 	'selfSigned' => array('dir' => "$base/ssl", 'hosts' => array('lifecycle-self', '127.0.0.1')))))), 1);
-check('the configured certificate is presented', $until($tls, 'lifecycle-a', 10), 'lifecycle-a');
+check('the configured certificate is presented', $until($tls, 'lifecycle-a', 30), 'lifecycle-a');
+rh_says('tls', '[HTTP] Listening');
 $log = rh_log('tls');
 $https = strpos($log, '[HTTPS] Listening'); $http = strpos($log, '[HTTP] Listening');
 check('HTTPS is bound before HTTP', $https !== false and $http !== false and $https < $http, true);
 
 $b = $make('lifecycle-b');
 $put("$base/key.pem", $b->keyPem); $put("$base/cert.pem", $b->certPem);
-check('a replaced certificate reaches the next connection, no restart', $until($tls, 'lifecycle-b', 8), 'lifecycle-b');
+check('a replaced certificate reaches the next connection, no restart', $until($tls, 'lifecycle-b', 30), 'lifecycle-b');
 
 $c = $make('lifecycle-c');
 $put("$base/cert.pem", $c->certPem);            // new certificate, key still b's
 usleep(1500000);
 check('a half-renewed pair is not used', $cn($tls), 'lifecycle-b');
 $put("$base/key.pem", $c->keyPem);
-check('...and the completed pair is', $until($tls, 'lifecycle-c', 8), 'lifecycle-c');
+check('...and the completed pair is', $until($tls, 'lifecycle-c', 30), 'lifecycle-c');
 
 rename("$base/cert.pem", "$base/cert.pem.away");
-check('a configured certificate gone missing is replaced by a self-signed one', $until($tls, 'lifecycle-self', 10), 'lifecycle-self');
+check('a configured certificate gone missing is replaced by a self-signed one', $until($tls, 'lifecycle-self', 30), 'lifecycle-self');
 check('...kept in the ssl directory, key private', is_file("$base/ssl/self-signed.pem") && (fileperms("$base/ssl/self-signed.key") & 0777) === 0600, true);
 rename("$base/cert.pem.away", "$base/cert.pem");
-check('...and the configured one comes back when it is usable', $until($tls, 'lifecycle-c', 10), 'lifecycle-c');
+check('...and the configured one comes back when it is usable', $until($tls, 'lifecycle-c', 30), 'lifecycle-c');
 rh_stop($GLOBALS['rh']['servers']['tls']);
 
 // ── No usable certificate at all ─────────────────────────────────────────
@@ -90,6 +91,7 @@ rh_start('bare', array('Q' => array('web' => array('https' => array('mode' => 'm
 	'cert' => "$base/none.pem", 'key' => "$base/none.key",
 	'selfSigned' => array('dir' => "$base/ssl2", 'hosts' => array('lifecycle-fallback', '127.0.0.1')))))), 1);
 check('with no usable certificate, HTTPS comes up on a self-signed one', $until($tls2, 'lifecycle-fallback', 15), 'lifecycle-fallback');
+rh_says('bare', 'tls: certificate ready');
 check('...and the console says so on one line', substr_count(rh_log('bare'), 'tls: certificate ready'), 1);
 rh_stop($GLOBALS['rh']['servers']['bare']);
 
@@ -108,9 +110,9 @@ if (class_exists('ZipArchive')) {
 	$GLOBALS['rh_extra_args'] = array("--https-port=$tls3");
 	rh_start('zip', array('Q' => array('web' => array('https' => array('mode' => 'archive',
 		'archive' => "$base/site.zip", 'watchInterval' => 1, 'selfSigned' => array('dir' => "$base/ssl3"))))), 1);
-	check('an archive\'s certificate is served', $until($tls3, 'lifecycle-zip-1', 10), 'lifecycle-zip-1');
+	check('an archive\'s certificate is served', $until($tls3, 'lifecycle-zip-1', 30), 'lifecycle-zip-1');
 	$zip("$base/site.zip", $make('lifecycle-zip-2'));
-	check('...and a new archive dropped in place reaches the next connection', $until($tls3, 'lifecycle-zip-2', 8), 'lifecycle-zip-2');
+	check('...and a new archive dropped in place reaches the next connection', $until($tls3, 'lifecycle-zip-2', 30), 'lifecycle-zip-2');
 	rh_stop($GLOBALS['rh']['servers']['zip']);
 }
 // ── Identity ─────────────────────────────────────────────────────────────

@@ -31,7 +31,7 @@ foreach (array('persistent' => false, 'fork-per-request' => true) as $mode => $f
 	check("$mode: the request is answered 500", $r['status'], 500);
 	check("$mode: ...without the message, which only the log has", strpos($r['body'], 'array_unique()') !== false, false);
 	$log = '';
-	for ($i = 0; $i < 20 and strpos($log, 'uncaught') === false; ++$i) { usleep(100000); $log = rh_log($mode); }
+	for ($i = 0; $i < 300 and strpos($log, 'deepHelper') === false; ++$i) { usleep(100000); $log = rh_log($mode); }
 	check("$mode: the log names the exception class", strpos($log, 'uncaught TypeError') !== false, true);
 	check("$mode: ...the file and line it was raised at", (bool) preg_match('~lib\.php:2~', $log), true);
 	check("$mode: ...and the call that led there", strpos($log, 'deepHelper') !== false, true);

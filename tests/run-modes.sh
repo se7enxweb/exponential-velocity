@@ -29,14 +29,14 @@ port() { echo $(( 8800 + RANDOM % 800 )); }
 start() { # start <logfile> <args...>
     local log="$1"; shift
     ( setsid "$PHP" "$WS/sbin/qbixserver.php" "$@" >"$log" 2>&1 </dev/null & )
-    for _ in $(seq 1 25); do
+    for _ in $(seq 1 150); do
         sleep 0.4
         if curl -s -o /dev/null --max-time 2 "http://127.0.0.1:$PORT/" 2>/dev/null \
            || ss -tnl 2>/dev/null | grep -q ":$PORT "; then return 0; fi
     done
     return 1
 }
-stop() { pkill -f "qbixserver.php.*--port=$PORT" 2>/dev/null; sleep 0.5; }
+stop() { pkill -f "qbixserver.php.*--port=$PORT" 2>/dev/null; for _ in $(seq 1 150); do pgrep -f "qbixserver.php.*--port=$PORT" >/dev/null || break; sleep 0.2; done; }
 
 code() { curl -s -o /dev/null -w '%{http_code}' --max-time 12 "$@" 2>/dev/null; }
 body() { curl -s --max-time 12 "$@" 2>/dev/null; }

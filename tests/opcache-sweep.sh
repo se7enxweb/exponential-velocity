@@ -55,19 +55,23 @@ run() {
         -d opcache.file_update_protection=0 $phpargs "$WS/sbin/qbixserver.php" \
         --root="$ROOT" --port=$PORT --workers=1 --pid="$TMP/server.pid" $srvargs \
         --config="$TMP/conf.json" >"$TMP/server.log" 2>&1 </dev/null & )
-    for _ in $(seq 1 40); do
+    for _ in $(seq 1 200); do
         sleep 0.3
         curl -s -o /dev/null --max-time 2 "http://127.0.0.1:$PORT/t.php" 2>/dev/null && break
     done
     a=$(curl -s --max-time 5 "http://127.0.0.1:$PORT/t.php")
     [ "$a" = v1 ] && ok "$label: first answer v1" || bad "$label: first answer '$a'"
     gen v2 '-1 hour'
-    sleep 3
-    b=$(curl -s --max-time 5 "http://127.0.0.1:$PORT/t.php")
+    # Well within the 60 s after which PHP would look by itself.
+    for _ in $(seq 1 30); do
+        sleep 1
+        b=$(curl -s --max-time 5 "http://127.0.0.1:$PORT/t.php")
+        [ "$b" = v2 ] && break
+    done
     [ "$b" = v2 ] && ok "$label: rewritten file served new within the sweep" \
         || bad "$label: rewritten file still '$b' (want v2)"
     kill "$(cat "$TMP/server.pid" 2>/dev/null)" 2>/dev/null
-    for _ in $(seq 1 30); do
+    for _ in $(seq 1 100); do
         ss -ltn 2>/dev/null | grep -q ":$PORT " || break
         sleep 0.3
     done

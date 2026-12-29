@@ -233,6 +233,14 @@ function rh_log($name)
 	return (string) @file_get_contents($GLOBALS['rh']['base'] . DS . $name . '.log');
 }
 
+require_once __DIR__ . '/eventually.php';
+
+/** Whether the log says this, now or within $secs: the server listens before it has written all of its start. */
+function rh_says($name, $text, $times = 1, $secs = 30)
+{
+	return eventually(function () use ($name, $text, $times) { return substr_count(rh_log($name), $text) >= $times; }, true, $secs);
+}
+
 /** Direct children of $pid, as pid => state letter (R, S, Z, ...), from /proc. */
 function rh_children($pid)
 {

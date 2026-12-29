@@ -46,7 +46,12 @@ php sbin/qbixserver.php --root=tests/web --port=$OPORT --workers=2 \
     > /dev/null 2>&1 &
 OPID=$!
 
-sleep 4
+for p in $PORT $OPORT; do
+    for _ in $(seq 1 200); do
+        sleep 0.3
+        curl -s -o /dev/null --max-time 2 "http://127.0.0.1:$p/" && break
+    done
+done
 
 # Helper: GET with JSON parsing
 jget() {

@@ -154,7 +154,12 @@ function fetch($path, $port)
 
 // ── The warm-up ran, in the parent ──────────────────────────────
 
-$log = (string) @file_get_contents($base . '/log');
+// The server listens before it warms up.
+for ($i = 0; $i < 600; ++$i) {
+	$log = (string) @file_get_contents($base . '/log');
+	if (strpos($log, 'warm-up warmup.php warmed') !== false) break;
+	usleep(50000);
+}
 check('the warm-up ran and reported what it warmed',
 	(bool) preg_match('/warm-up warmup\.php warmed/', $log), true);
 

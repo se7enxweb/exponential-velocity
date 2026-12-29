@@ -46,7 +46,7 @@ check('a TLS request is answered', (bool) preg_match('~^HTTP/1\.[01] 200~', $raw
 check('...and the application sees the real client address', strpos($raw, 'addr=127.0.0.1') !== false, true);
 
 $log = '';
-for ($i = 0; $i < 30 and strpos($log, 'index.php') === false; ++$i) {
+for ($i = 0; $i < 150 and strpos($log, 'index.php') === false; ++$i) {
 	usleep(200000);
 	$log = (string) @file_get_contents("$base/logs/access.log");
 }

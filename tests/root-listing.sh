@@ -60,7 +60,7 @@ start() { # start <port> [config]
             --port="$port" --workers=2 >"$TMP/s$port.log" 2>&1 </dev/null &
     fi
     PIDS+=($!)
-    for _ in $(seq 1 25); do
+    for _ in $(seq 1 150); do
         sleep 0.4
         curl -s -o /dev/null --max-time 2 "http://127.0.0.1:$port/a.txt" 2>/dev/null && return 0
     done

@@ -68,7 +68,7 @@ echo
     >"$TMP/server.log" 2>&1 </dev/null & )
 
 up=0
-for _ in $(seq 1 25); do
+for _ in $(seq 1 150); do
     sleep 0.4
     if curl -s -o /dev/null --max-time 2 "http://127.0.0.1:$PORT/session.php" 2>/dev/null; then
         up=1; break

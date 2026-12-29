@@ -99,7 +99,10 @@ setsid php sbin/qbixserver.php --root=tests/web --port=$PORT \
     --config=/tmp/test-http-cfg-$$.json \
     </dev/null >/dev/null 2>/dev/null &
 SERVER_PID=$!
-sleep 4
+for _ in $(seq 1 200); do
+    sleep 0.3
+    curl -s -o /dev/null --max-time 2 "http://127.0.0.1:$PORT/" && break
+done
 
 if ! kill -0 $SERVER_PID 2>/dev/null; then
     echo "FATAL: Server failed to start on port $PORT"
@@ -348,7 +351,10 @@ R=$(raw_req "GET /Q/logo.png HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\
 # ══════════════════════════════════════════════════════
 echo "  ── Logging ──"
 
-sleep 2  # let buffer flush
+for _ in $(seq 1 60); do  # let buffer flush
+    [ "$(wc -l < "/tmp/test-logs-$$/access.log" 2>/dev/null || echo 0)" -gt 5 ] && break
+    sleep 0.5
+done
 if [ -f "/tmp/test-logs-$$/access.log" ]; then
     LINES=$(wc -l < "/tmp/test-logs-$$/access.log")
     [ "$LINES" -gt 5 ] \

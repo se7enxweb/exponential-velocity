@@ -135,9 +135,7 @@ foreach (array('workers that stay' => false, 'a worker per request' => true) as 
 	});
 	during("$how, scheduled tasks", $tls, function () use ($base) {
 		$n = @filesize("$base/task");
-		usleep(2500000);
-		clearstatcache();
-		return filesize("$base/task") > $n;
+		return eventually(function () use ($base, $n) { return @filesize("$base/task") > $n + 1; });
 	});
 	during("$how, WebSocket messages", $tls, function () use ($base, $port) {
 		@unlink("$base/message");
@@ -149,10 +147,10 @@ foreach (array('workers that stay' => false, 'a worker per request' => true) as 
 		$m = json_encode(array('event' => 'hello', 'data' => array()));
 		$k = random_bytes(4);
 		fwrite($c, "\x81" . chr(0x80 | strlen($m)) . $k . ($m ^ str_repeat($k, strlen($m))));
-		usleep(700000);
+		$ran = eventually(function () use ($base) { return file_exists("$base/message"); });
 		fclose($c);   // its process ends with it
 		usleep(300000);
-		return file_exists("$base/message") ? true : $first;
+		return $ran ?: $first;
 	});
 	foreach (array('a script' => '/page.php', 'a handler' => '/no/such/page') as $which => $path) {
 		$c = slowTls($tls);

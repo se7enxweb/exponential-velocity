@@ -80,7 +80,7 @@ $x = '{"x":1}';
 
 // ── B: no list ──
 $start('nolist', array('events' => array('_connect' => 'hello', '_disconnect' => 'bye')));
-check('no list: recommended at the start', strpos(rh_log('nolist'), 'no list of events') !== false, true);
+check('no list: recommended at the start', rh_says('nolist', 'no list of events'), true);
 $s = $open();
 $say($s, 'counter');
 check('no list: an event by its name', $since(2), "hello counter$x");
@@ -96,6 +96,7 @@ $raw($s, '{"event":["counter"]}'); $raw($s, '{"event":{"a":1}}'); $raw($s, '{"ev
 $raw($s, '{"event":"counter","data":' . str_repeat('[', 70) . str_repeat(']', 70) . '}');
 $say($s, 'counter');
 check('no list: none of the others, and the connection goes on', $since(1), "counter$x");
+rh_says('nolist', 'event page/closed/post not run');
 $log = rh_log('nolist');
 $say($s, 'hooks/before'); $say($s, 'counter'); $since(1);
 check('no list: named in the log', array(substr_count(rh_log('nolist'), 'event hooks/before not run'), strpos($log, 'event page/closed/post not run') !== false), array(1, true));

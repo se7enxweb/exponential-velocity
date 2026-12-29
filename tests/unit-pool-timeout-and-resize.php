@@ -17,6 +17,7 @@
  *
  *   php tests/unit-pool-timeout-and-resize.php
  */
+require_once __DIR__ . '/fixtures/eventually.php';
 if (!defined('DS')) define('DS', DIRECTORY_SEPARATOR);
 
 $pass = 0;
@@ -103,7 +104,7 @@ $up = false;
 for ($i = 0; $i < 60; ++$i) {
 	$s = @stream_socket_client("tcp://127.0.0.1:$port", $en, $es, 1);
 	if ($s) { fclose($s); $up = true; break; }
-	usleep(250000);
+	usleep(1000000);
 }
 check('the server started', $up, true);
 
@@ -116,8 +117,10 @@ if ($up) {
 	check('...and it was not run again on another worker',
 		(int) @file_get_contents($root . DS . 'slow.count'), 1);
 	check('...and the kill is logged with its reason',
-		(bool) preg_match('/worker \d+ killed after [\d.]+s on GET \/slow\.php \(requestTimeout 2s\)/',
-			(string) @file_get_contents($base . DS . 'log')), true);
+		eventually(function () use ($base) {
+			return (bool) preg_match('/worker \d+ killed after [\d.]+s on GET \/slow\.php \(requestTimeout 2s\)/',
+				(string) @file_get_contents($base . DS . 'log'));
+		}), true);
 	list($st, $body) = req($port, 'GET', '/fast.php');
 	check('the pool still answers afterwards', array($st, strncmp($body, 'FAST ', 5) === 0), array(200, true));
 

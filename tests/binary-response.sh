@@ -87,7 +87,7 @@ echo
 ( setsid "$PHP" "$WS/sbin/qbixserver.php" --root="$ROOT" --port=$PORT --workers=2 \
     >"$TMP/server.log" 2>&1 </dev/null & )
 
-for _ in $(seq 1 25); do
+for _ in $(seq 1 150); do
     sleep 0.4
     curl -s -o /dev/null --max-time 2 "http://127.0.0.1:$PORT/text.php" 2>/dev/null && break
 done

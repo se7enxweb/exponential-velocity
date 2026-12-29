@@ -55,7 +55,7 @@ echo
 serve() { # serve <extra args...>: start on $PORT, wait until it answers; 1 when it never does
     ( setsid "$PHP" "$WS/sbin/qbixserver.php" --root="$TMP/outer/inner" --port=$PORT --workers=1 "$@" \
         >"$TMP/server.log" 2>&1 </dev/null & )
-    for _ in $(seq 1 25); do
+    for _ in $(seq 1 150); do
         sleep 0.4
         curl -s -o /dev/null --max-time 2 "http://127.0.0.1:$PORT/" 2>/dev/null && return 0
     done

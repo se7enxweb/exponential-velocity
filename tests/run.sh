@@ -118,7 +118,11 @@ start_server() {
     cd "$ROOT_DIR"
     php sbin/qbixserver.php --root="$SCRIPT_DIR/web" --port=$PORT > /tmp/qbix_test.log 2>&1 &
     SERVER_PID=$!
-    sleep 2
+    for _ in $(seq 1 200); do
+        sleep 0.3
+        curl -s -o /dev/null --max-time 2 "http://127.0.0.1:$PORT/" && break
+        kill -0 $SERVER_PID 2>/dev/null || break
+    done
     if ! kill -0 $SERVER_PID 2>/dev/null; then
         red "Failed to start server. Log:"
         cat /tmp/qbix_test.log

@@ -27,6 +27,7 @@
  *
  *   php tests/unit-panel-storage.php   (as root: the ownership cases need it)
  */
+require_once __DIR__ . '/fixtures/eventually.php';
 if (!defined('DS')) define('DS', DIRECTORY_SEPARATOR);
 require __DIR__ . '/../src/Q.php';
 require_once __DIR__ . '/../src/Q/WebServer/Layout.php';
@@ -241,8 +242,10 @@ file_put_contents("$srv/config.json", json_encode(array('Q' => array('panel' => 
 	'web' => array('cache' => array('enabled' => false))))));
 $proc = proc_open(array(PHP_BINARY, __DIR__ . '/../sbin/qbixserver.php', '--config=' . "$srv/config.json", '--root=' . "$srv/web",
 	'--port=' . $port, '--workers=4'), array(0 => array('file', '/dev/null', 'r'), 1 => array('file', "$srv/log", 'w'), 2 => array('file', "$srv/log", 'a')), $pipes);
-for ($i = 0; $i < 60; ++$i) { $s = @stream_socket_client("tcp://127.0.0.1:$port", $e, $es, 1); if ($s) { fclose($s); break; } usleep(250000); }
-check('the server says where the panel keeps its store', strpos((string) @file_get_contents("$srv/log"), "panel: credentials in $srv/etc/acl, sessions in $srv/var/sessions") !== false, true);
+for ($i = 0; $i < 240; ++$i) { $s = @stream_socket_client("tcp://127.0.0.1:$port", $e, $es, 1); if ($s) { fclose($s); break; } usleep(250000); }
+check('the server says where the panel keeps its store', eventually(function () use ($srv) {
+	return strpos((string) @file_get_contents("$srv/log"), "panel: credentials in $srv/etc/acl, sessions in $srv/var/sessions") !== false;
+}), true);
 $kids = array();
 for ($k = 0; $k < 20; ++$k) {
 	$pid = pcntl_fork();

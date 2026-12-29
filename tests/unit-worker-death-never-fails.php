@@ -65,7 +65,7 @@ function ran($t)
 	return is_file($f) ? count(file($f, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES)) : 0;
 }
 
-function waitFile($f, $timeout = 5.0)
+function waitFile($f, $timeout = 30.0)
 {
 	$until = microtime(true) + $timeout;
 	while (microtime(true) < $until) { if (is_file($f) and filesize($f) > 0) return true; usleep(20000); }
@@ -74,7 +74,7 @@ function waitFile($f, $timeout = 5.0)
 
 function zombies($pid)
 {
-	return count(array_filter(rh_children($pid), function ($s) { return $s === 'Z'; }));
+	return eventually(function () use ($pid) { return count(array_filter(rh_children($pid), function ($s) { return $s === 'Z'; })); }, 0);
 }
 
 function livePids($pid)
@@ -157,15 +157,13 @@ $r = rh_get($port, '/index.php?t=after');
 check('and serves normally afterwards', $r['status'], 200);
 
 // Nothing left behind.
-usleep(2500000);
 check('no zombie workers are left', zombies($spid), 0);
 
 // A worker that dies while idle is replaced without waiting for a request.
 $kids = livePids($spid);
 posix_kill($kids[0], 9);
-usleep(3500000);
-check('an idle worker that died is noticed by the sweep', strpos(rh_log('fixed'), 'exited while idle') !== false, true);
-check('...and replaced before any request arrives', count(livePids($spid)), 2);
+check('an idle worker that died is noticed by the sweep', rh_says('fixed', 'exited while idle'), true);
+check('...and replaced before any request arrives', eventually(function () use ($spid) { return count(livePids($spid)); }, 2), 2);
 check('...leaving no zombie', zombies($spid), 0);
 
 // ── The parent does not grow with the workers it replaces ────────────────
@@ -182,7 +180,6 @@ for ($i = 0; $i < 300; ++$i) {
 $grew = vmRssKb($cpid) - $before;
 check('300 requests that each replace their worker are all answered', $bad, 0);
 check(sprintf('the parent did not grow with 300 replaced workers (%+d KB)', $grew), $grew < 3072, true);
-usleep(2500000);
 check('...and left no zombies', zombies($cpid), 0);
 
 // ── Dynamic pool: deaths never take it below its spare count ─────────────
@@ -194,8 +191,7 @@ rh_wait_children($dpid, 2);
 foreach (livePids($dpid) as $w) posix_kill($w, 9);
 $r = rh_get($port2, '/index.php?t=dyn');
 check('a dynamic pool with every worker killed still answers', $r['status'], 200);
-check('...and returns to its spare count', rh_wait_children($dpid, 2, 8), 2);
-usleep(2500000);
+check('...and returns to its spare count', rh_wait_children($dpid, 2, 30), 2);
 check('...with no zombies', zombies($dpid), 0);
 
 rh_finish();

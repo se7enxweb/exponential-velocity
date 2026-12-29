@@ -108,7 +108,7 @@ echo " Qbix Server -- per-host access control and URL rules"
 echo "=============================================="
 ( setsid "$PHP" "$WS/sbin/qbixserver.php" --root="$R" --port=$PORT --host=127.0.0.1 --workers=2 --user=nobody \
     --config="$TMP/conf.json" >"$TMP/server.log" 2>&1 </dev/null & )
-for _ in $(seq 1 40); do sleep 0.3; curl -s -o /dev/null --max-time 1 "http://127.0.0.1:$PORT/" && break; done
+for _ in $(seq 1 200); do sleep 0.3; curl -s -o /dev/null --max-time 1 "http://127.0.0.1:$PORT/" && break; done
 
 [ "$(code locked.test /plain.txt)" = 401 ] && ok "whole site: 401 without a password" || bad "locked no auth: $(code locked.test /plain.txt)"
 h=$(curl -s -D - -o /dev/null -H 'Host: locked.test' "http://127.0.0.1:$PORT/plain.txt" | tr -d '\r' | grep -i '^www-authenticate')

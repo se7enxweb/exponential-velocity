@@ -22,6 +22,7 @@
  *   php tests/unit-error-diagnostics.php
  */
 
+require_once __DIR__ . '/fixtures/eventually.php';
 if (!defined('DS')) define('DS', DIRECTORY_SEPARATOR);
 require __DIR__ . '/../src/Q.php';
 require_once __DIR__ . '/../src/Q/WebServer/ErrorReport.php';
@@ -169,7 +170,7 @@ foreach (array(false, true) as $debug) {
 	list($st, $body) = fetch($port, '/boom.php');
 	check("calling null is 500 $label", $st, 500);
 	check("that body shows paths only $label", strpos($body, $tmp) !== false, $debug);
-	usleep(300000);
+	eventually(function () use ($log) { return strpos((string) @file_get_contents($log), 'uncaught Error at') !== false; });
 	$text = (string) @file_get_contents($log);
 	check("the log says where $label", strpos($text, 'uncaught RuntimeException at ' . $tmp . '/web/chained.php:5') !== false, true);
 	check("the log names the cause $label", strpos($text, 'caused by LogicException at ' . $tmp . '/web/chained.php:3') !== false, true);

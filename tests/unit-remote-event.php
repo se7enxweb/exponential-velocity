@@ -89,8 +89,8 @@ $count = function ($port, $n, $b) {
 };
 $message = function ($id) { return json_encode(array('event' => 'greet/visitor', 'params' => array('name' => 'Ann'), '_timestamp' => time(), '_msgId' => $id)); };
 $port = rh_start('several', array('Q' => array('internal' => array('secret' => 's1'), 'webserver' => array('instances' => 4))), 1);
+check('four servers were started', eventually(function () use ($base) { return count(glob("$base/several*.pid")); }, 4), 4);
 sleep(3); // all four listen
-check('four servers were started', count(glob("$base/several*.pid")), 4);
 check('one message, sent 24 times to four servers, runs once', $count($port, 24, $message('several')), 1);
 foreach (array(1, 2, 3) as $i) if ($pid = (int) @file_get_contents("$base/several.$i.pid")) posix_kill($pid, SIGTERM);
 
@@ -98,7 +98,7 @@ $port = rh_start('reload', array('Q' => array('internal' => array('secret' => 's
 $b = $message('reload');
 check('before a reload', $count($port, 1, $b), 1);
 posix_kill(rh_server_pid('reload'), SIGHUP);
-sleep(4);
+check('it starts again', rh_says('reload', '[HTTP] Listening', 2), true);
 for ($i = 0; $i < 40 and !($s = @stream_socket_client("tcp://127.0.0.1:$port", $e, $m, 1)); ++$i) usleep(250000);
 if ($s) fclose($s);
 check('the same message after a reload', $count($port, 1, $b), 0);

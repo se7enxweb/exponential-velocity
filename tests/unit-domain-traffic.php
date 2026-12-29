@@ -154,8 +154,8 @@ if (function_exists('pcntl_fork')) {
 	};
 	$get('shop.test', '/'); $get('shop.test', '/?two'); $get('www.shop.test', '/');
 	$get('other.test', '/'); $get('other.test', '/');  $get('other.test', '/');
-	usleep(300000);
 	$file = $logDir . DS . 'access.log';
+	eventually(function () use ($file) { return substr_count((string) @file_get_contents($file), "\n") >= 6; });
 	$lines = is_file($file) ? array_values(array_filter(explode("\n", (string) file_get_contents($file)), 'strlen')) : array();
 	$tagged = count(preg_grep('/ms "[^"]+"$/', $lines));
 	ck('the server writes the host on every line', $tagged >= 6 && $tagged === count($lines), true);

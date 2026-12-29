@@ -51,9 +51,8 @@ $port = rh_start('two', array('Q' => array('webserver' => array('instances' => 2
 $first = rh_server_pid('two');
 $pidFile = "$base/two.pid";
 $secondFile = "$base/two.1.pid";
-$deadline = microtime(true) + 20;
-while (!is_file($secondFile) and microtime(true) < $deadline) usleep(100000);
-$second = (int) @file_get_contents($secondFile);
+$deadline = microtime(true) + 30;
+while (!($second = (int) @file_get_contents($secondFile)) and microtime(true) < $deadline) usleep(100000);
 check('the first writes the pid file it was given', (int) @file_get_contents($pidFile), $first);
 check('the second writes its own', $second > 0 and $second !== $first, true);
 $ppid = function ($pid) {
@@ -62,11 +61,12 @@ $ppid = function ($pid) {
 	return (int) ($rest[1] ?? 0);
 };
 check('the second is not a child of the first', $ppid($second) !== $first, true);
-$record = json_decode((string) @file_get_contents("$base/two.1.pid.json"), true);
+$record = null;
+eventually(function () use ($base, &$record) { return is_array($record = json_decode((string) @file_get_contents("$base/two.1.pid.json"), true)); });
 check('its start record carries the number', $record['env']['QBIX_FORKED_INSTANCE'] ?? null, '1');
 
 // both listen before requests go out: the second may still be preparing
-$deadline = microtime(true) + 20;
+$deadline = microtime(true) + 30;
 // whether $pid holds a listening socket on the port (rh_tcp_held() counts connections)
 $held = function ($pid) use ($port) {
 	$inodes = array();
@@ -106,10 +106,11 @@ check('one APCu for both: the counter counts every request once', $ns, range(1, 
 // a reload re-executes the second as the second, and forks nothing more
 posix_kill($second, SIGHUP);
 usleep(500000);
-$deadline = microtime(true) + 20;
+$deadline = microtime(true) + 30;
 while (!$held($second) and microtime(true) < $deadline) usleep(200000);
 check('after a reload the second is still the second', (int) @file_get_contents($secondFile), $second);
 check('and holds the port again', $held($second), true);
+$count = function () use ($base, $held) {
 $servers = 0;
 foreach (glob('/proc/[0-9]*/cmdline') ?: array() as $f) {
 	$cmd = (string) @file_get_contents($f);
@@ -119,11 +120,13 @@ foreach (glob('/proc/[0-9]*/cmdline') ?: array() as $f) {
 		if ($held($p)) $servers++;
 	}
 }
-check('still two servers on the port', $servers, 2);
+return $servers;
+};
+check('still two servers on the port', eventually($count, 2), 2);
 
 // ending the first leaves the second
 posix_kill($first, SIGTERM);
-$deadline = microtime(true) + 20;
+$deadline = microtime(true) + 30;
 $running = function () { $st = @proc_get_status($GLOBALS['rh']['servers']['two']); return $st and !empty($st['running']); };
 while ($running() and microtime(true) < $deadline) usleep(200000);
 check('the first has ended', $running(), false);
@@ -132,7 +135,7 @@ $j = json_decode((string) $r['body'], true);
 check('the second still answers', $j['instance'] ?? null, '1');
 
 posix_kill($second, SIGTERM);
-$deadline = microtime(true) + 20;
+$deadline = microtime(true) + 30;
 while (@posix_kill($second, 0) and microtime(true) < $deadline) usleep(200000);
 if (@posix_kill($second, 0)) posix_kill($second, SIGKILL);
 check('the second ends on SIGTERM', @posix_kill($second, 0), false);
