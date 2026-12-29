@@ -99,6 +99,17 @@ edited down to what a reader actually needs.
   in, as it does in Apache. The rest of the line was taken as part of the hash, so the right password was refused.
 - **`/local/logs/`,** where the server writes its own access and error logs, answers 403 like the other internal folders,
   also for a site folder inside another one.
+- **A very large answer of a script no longer ends the server.** In 0.0.5.0 the server holds the whole answer in its own
+  memory while it comes in. One of about half the server's `memory_limit`, or several large ones at once, could end it, and
+  with it every open connection. Such answers go through a file now.
+- **A static file that is replaced while the server runs is sent as it is now.** For up to ten seconds a new file over 1 MB
+  went out with the length and the `ETag` of the old one, so a longer one arrived cut. A smaller file is kept in memory and
+  compared with the disk once a second (`Q.webserver.fileCache.checkInterval`); a change in the same second as the one
+  before it was not noticed at all. Earlier versions do both too.
+- **Large files over HTTP/2 are read as the visitor takes them,** as over HTTP/1.1, not as a whole into the server's memory:
+  files over 1 MB, or over 5 MB where a smaller one is compressed. HTTP/2 is off unless `Q.web.http2.enabled` is set.
+- **Many downloads over one HTTP/2 connection keep their speed.** With a hundred at once the server sent ever smaller pieces,
+  in the end of some twenty bytes, and had a processor busy with it.
 - **Over HTTP/2, a script matched by `Q.webserver.cgi.patterns` runs through php-cgi,** as over HTTP/1.1. It ran in a
   worker before.
 - **Without `pcntl`, a php-cgi script is ended at its time limit there too.** The visitor was answered in time, but on Linux
@@ -106,7 +117,7 @@ edited down to what a reader actually needs.
 - **A reused worker puts PHP's settings back after each request:** the level of errors, the time zone, the locale, the
   umask, the character set, libxml's errors and `$_ENV`. They stayed as one script had set them, for the next one. Does your
   application set one of them in a file it includes once only? Set it on each request, or in `php.ini`.
-- **With PHP 8.4 and later, a worker that has ended no longer stays in the process list now and then** as a "defunct" process
+- **A worker that has ended no longer stays in the process list now and then** as a "defunct" process
   until the next worker was started.
 - **`header()`, `setcookie()` and `exit` work in handlers loaded by `Q.handlers.preload`.** Where there is fork, a header or
   cookie set with PHP's own functions was lost.
