@@ -67,7 +67,7 @@ check('the cap is kept', strpos($dash, 'MAX_LOG=300') !== false, true);
 check('the worker resets its heap peak before running the script',
 	(bool) preg_match('/memory_reset_peak_usage\(\);\s*\$resp = self::executeScript\(\$req\);/', $pool), true);
 check('the worker sends its heap peak with the response',
-	strpos($pool, "\$canPeak ? memory_get_peak_usage() : 0);") !== false, true);
+	strpos($pool, "\$canPeak ? memory_get_peak_usage() : 0,") !== false, true);
 check('the parent takes the figure off the response before the client or cache sees it',
 	strpos($pool, "unset(\$response['_mem']);") !== false, true);
 check('the parent passes it to recordCompleted()', strpos($pool, "true, \$mem\n") !== false, true);

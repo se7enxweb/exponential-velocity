@@ -1607,9 +1607,10 @@ class Q_WebServer
 			// A script that runs through php-cgi over HTTP/1.1 does so here too.
 			$named = self::namedScriptPath($parsed, $scriptPath);
 			if (($cgiBinary = self::phpCgiFor($parsed, $named)) !== null) {
-				self::startPhpCgi($conn->socket, $parsed, $named, $cgiBinary, function ($resp) use ($key, $stream) {
-					if (isset(self::$http2[$key])) self::$http2[$key]->respond($stream, $resp);
-				});
+				self::startPhpCgi($conn->socket, array('_stream' => $stream) + $parsed, $named, $cgiBinary,
+					function ($resp) use ($key, $stream) {
+						if (isset(self::$http2[$key])) self::$http2[$key]->respond($stream, $resp);
+					}, $conn);
 				return null;
 			}
 
@@ -5393,6 +5394,9 @@ WORKER;
 	/** php-cgi requests waiting for one of those to finish: key => socket. */
 	private static $cgiWaiting = array();
 
+	/** In a process forked for a php-cgi request: its socket to the server, which ends when the visitor left. */
+	private static $cgiServer = null;
+
 	/**
 	 * Run a php-cgi request beside the event loop: handlePhpCgi() in a process
 	 * forked for it, which waits for the script while the server goes on. What
@@ -5411,13 +5415,17 @@ WORKER;
 	 * @private
 	 * @return {boolean} true when the connection has been handed on
 	 */
-	private static function startPhpCgi($client, $parsed, $scriptPath, $cgiBinary, $respond = null)
+	private static function startPhpCgi($client, $parsed, $scriptPath, $cgiBinary, $respond = null, $conn = null)
 	{
 		// HTTP/2: the answer goes to $respond, and the connection is not touched.
 		$started = microtime(true);
 		if ($respond) {
 			$answer = $respond;
 			$respond = function ($r) use ($answer, $parsed, $started) {
+				if ($r === null) {   // the visitor left
+					self::recordCompleted($parsed, 499, 0, round((microtime(true) - $started) * 1000, 1), false);
+					return;
+				}
 				$size = isset($r['_length']) ? $r['_length'] : strlen($r['body']);
 				$answer($r);
 				self::recordCompleted($parsed, $r['status'], $size, round((microtime(true) - $started) * 1000, 1), false);
@@ -5440,7 +5448,7 @@ WORKER;
 			$head = '';
 			while (($line = fgets($whole)) !== false and rtrim($line, "\r\n") !== '') $head .= rtrim($line, "\r\n") . "\r\n";
 			while (($bytes = (string) fread($whole, 262144)) !== '') $body->add($bytes);
-			$respond(self::cgiResponse(rtrim($head, "\r\n"), $body));
+			$respond(self::cgiResponse(rtrim($head, "\r\n"), $body, $parsed['method']));
 			return true;
 		}
 
@@ -5454,6 +5462,7 @@ WORKER;
 			pcntl_signal(SIGCHLD, SIG_DFL);
 			try {
 				self::$cgiChild = true;
+				self::$cgiServer = $pair[1];
 				self::$cgiTls = self::connectionIsTls($parsed);
 				self::$requestKeepAlive = false;
 				$parsed['headers']['_keepAlive'] = false;
@@ -5486,11 +5495,14 @@ WORKER;
 			unset(self::$cgiRunning[$key], self::$cgiWaiting[$key]);
 			self::nextPhpCgi();
 		};
-		if ($respond) self::collectPhpCgi($pair[0], $over, $respond);
+		// Of a visitor who left: one that waits never starts. One that runs keeps
+		// its place until it ends, which it does at its next output (cgiExchange).
+		$left = function () use ($key) { unset(self::$cgiWaiting[$key]); };
+		if ($respond) self::collectPhpCgi($pair[0], $over, $respond, $parsed['method'], $conn, $parsed['_stream'], $left);
 		else Q_WebServer_Upstream::pass($client, $pair[0], $over, function ($status, $bytes) use ($over, $parsed, $started) {
 			$over();
 			self::recordCompleted($parsed, $status, $bytes, round((microtime(true) - $started) * 1000, 1), false);
-		});
+		}, $left);
 		self::nextPhpCgi();
 		return true;
 	}
@@ -5549,25 +5561,36 @@ WORKER;
 	 * @private
 	 * @param {resource} $from
 	 * @param {callable} $begun called when the first bytes have come
-	 * @param {callable} $done given the response at the end
+	 * @param {callable} $done given the response at the end; null when the visitor left
+	 * @param {string} $method of the request
+	 * @param {Q_WebServer_Http2_Connection} $conn
+	 * @param {integer} $stream
+	 * @param {callable} $left called when the visitor leaves
 	 */
-	private static function collectPhpCgi($from, $begun, $done)
+	private static function collectPhpCgi($from, $begun, $done, $method, $conn, $stream, $left)
 	{
+		$gone = false;
+		$conn->ifCancelled($stream, function () use ($from, &$gone, $left) {
+			$gone = true;
+			$left();
+			if (is_resource($from)) @stream_socket_shutdown($from, STREAM_SHUT_WR);
+		});
 		stream_set_blocking($from, false);
 		$head = '';
 		$body = null;
 		$watcher = null;
-		$watcher = Q_Evented::onReadable($from, function () use ($from, &$watcher, &$head, &$body, $begun, $done) {
+		$watcher = Q_Evented::onReadable($from, function () use ($from, &$watcher, &$head, &$body, &$gone, $begun, $done, $method) {
 			$bytes = @fread($from, 262144);
 			if ($bytes === false or $bytes === '') {
 				if (is_resource($from) and !feof($from)) return;
 				Q_Evented::cancel($watcher);
 				if (is_resource($from)) fclose($from);
 				$begun();
-				$done(self::cgiResponse($body === null ? '' : $head, $body));
+				$done($gone ? null : self::cgiResponse($body === null ? '' : $head, $body, $method));
 				$body = null;
 				return;
 			}
+			if ($gone) { $begun(); return; }
 			if ($body !== null) { $body->add($bytes); return; }
 			if ($head === '') $begun();
 			$head .= $bytes;
@@ -5579,8 +5602,8 @@ WORKER;
 		});
 	}
 
-	/** The parts of an HTTP/1.1 answer; 502 when it is not whole. */
-	private static function cgiResponse($head, $body)
+	/** The parts of an HTTP/1.1 answer to $method; 502 when it is not whole. */
+	private static function cgiResponse($head, $body, $method)
 	{
 		$lines = explode("\r\n", $head);
 		$status = preg_match('#^HTTP/1\.\d (\d{3})#', (string) array_shift($lines), $m) ? (int) $m[1] : 0;
@@ -5595,9 +5618,15 @@ WORKER;
 			elseif ($name === 'content-length') $length = (int) $value;
 			elseif ($name !== 'connection') $headers[$name] = $value;
 		}
-		if (!$status or ($length !== null and $body->size !== $length)) {
+		$bare = ($method === 'HEAD' or $status === 204 or $status === 304);   // no body, whatever the length says
+		if (!$status or (!$bare and $length !== null and $body->size !== $length)) {
 			return array('status' => 502, 'body' => self::renderErrorPage(502),
 				'headers' => array('content-type' => 'text/html; charset=utf-8'), 'cookies' => array());
+		}
+		if ($bare) {
+			$r = array('status' => $status, 'headers' => $headers, 'cookies' => $cookies, 'body' => '');
+			if ($length !== null) $r['_length'] = $length;
+			return $r;
 		}
 		if ($body->lost) {
 			return array('status' => 503, 'body' => self::renderErrorPage(503),
@@ -5652,10 +5681,18 @@ WORKER;
 		$out = new Q_WebServer_Spool();
 		$err = '';
 		$written = 0;
+		// When the visitor leaves, the script's output is closed, as under
+		// PHP-FPM: it ends at its next output, or goes on to its end after
+		// ignore_user_abort(true). Its input is still handed over whole.
+		$server = self::$cgiServer;
+		$gone = false;
 		// Until its output ends; what is on stderr by then belongs to it too.
-		while (isset($open[1]) and ($left = $deadline - microtime(true)) > 0) {
-			$left = min($left, 60);
+		while ((isset($open[1]) or $gone) and ($left = $deadline - microtime(true)) > 0) {
+			$left = min($left, $gone ? 0.2 : 60);
+			if ($gone and !proc_get_status($process)['running']) break;
 			$read = array_values($open);
+			if ($server) $read[] = $server;
+			if (!$read and !$in) { usleep(20000); continue; }
 			$write = $in ? array($in) : null;
 			$except = null;
 			$n = @stream_select($read, $write, $except, (int) $left, (int) (($left - (int) $left) * 1000000));
@@ -5667,6 +5704,12 @@ WORKER;
 				$written += (int) $n;
 				// All of it, or the script has closed its input.
 				if ($n === false or $written >= strlen($body)) { fclose($in); $in = null; }
+			}
+			if ($server and in_array($server, $read, true) and (string) @fread($server, 1) === '' and feof($server)) {
+				$server = null;
+				$gone = true;
+				if (isset($open[1])) fclose($open[1]);
+				unset($open[1]);
 			}
 			foreach ($open as $i => $pipe) {
 				if (!in_array($pipe, $read, true)) continue;
@@ -5928,7 +5971,20 @@ WORKER;
 		// Build and send response
 		// We bypass processResponse for Set-Cookie to handle multiples
 		Q_WebServer_ResponseHeaders::apply($headers, $parsed['headers']['host'] ?? '', self::streamIsTls($client), true);
-		$headers['Content-Length'] = strlen($body) + ($large ? $large->size - strlen($stdout) : 0);
+		// The script's own length is replaced, however it is spelt. A HEAD has no
+		// body to count: there it is the script's, or none is stated.
+		$stated = null;
+		foreach ($headers as $name => $value) {
+			if (strcasecmp($name, 'Content-Length') === 0) { $stated = $value; unset($headers[$name]); }
+			elseif (strcasecmp($name, 'Connection') === 0) unset($headers[$name]);
+		}
+		if ($parsed['method'] === 'HEAD' or $status === 204 or $status === 304) {
+			$body = '';
+			$large = null;
+			if ($stated !== null and $status !== 204 and ctype_digit((string) $stated)) $headers['Content-Length'] = $stated;
+		} else {
+			$headers['Content-Length'] = strlen($body) + ($large ? $large->size - strlen($stdout) : 0);
+		}
 		$headers['Connection'] = 'close';
 
 		static $reasons = array(

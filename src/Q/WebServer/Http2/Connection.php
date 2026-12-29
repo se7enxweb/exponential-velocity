@@ -420,6 +420,7 @@ class Q_WebServer_Http2_Connection
 				}
 			}
 			unset($this->streams[$stream]);
+			$this->cancelled($stream);
 			return true;
 
 		case $F::GOAWAY:
@@ -890,6 +891,7 @@ class Q_WebServer_Http2_Connection
 	 */
 	function respond($stream, $response)
 	{
+		unset($this->ifCancelled[$stream]);
 		$F = 'Q_WebServer_Http2_Frame';
 
 		$status = isset($response['status']) ? (int) $response['status'] : 200;
@@ -1079,6 +1081,30 @@ class Q_WebServer_Http2_Connection
 	// stops reading a stream that never ends would otherwise grow it for ever.
 	// Nothing is compressed: a compressor holds output back until it has
 	// enough to work with, which is the opposite of what a stream is for.
+
+	/** What to call for streams whose answer is awaited, by stream: see ifCancelled(). */
+	protected $ifCancelled = array();
+
+	/**
+	 * Have $callback called once when the peer resets the stream or the
+	 * connection ends before respond() has answered it.
+	 *
+	 * @method ifCancelled
+	 * @param {integer} $stream
+	 * @param {callable} $callback
+	 */
+	function ifCancelled($stream, $callback)
+	{
+		$this->ifCancelled[$stream] = $callback;
+	}
+
+	protected function cancelled($stream)
+	{
+		if (!isset($this->ifCancelled[$stream])) return;
+		$callback = $this->ifCancelled[$stream];
+		unset($this->ifCancelled[$stream]);
+		$callback();
+	}
 
 	/**
 	 * Whether a stream is still open on this connection: the peer has not
@@ -1586,6 +1612,7 @@ class Q_WebServer_Http2_Connection
 	 */
 	function shutdown()
 	{
+		foreach (array_keys($this->ifCancelled) as $stream) $this->cancelled($stream);
 		$this->unwatchWritable();
 	}
 

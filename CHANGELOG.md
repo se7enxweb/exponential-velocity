@@ -94,7 +94,11 @@ edited down to what a reader actually needs.
 - **Over HTTP/2, a script matched by `Q.webserver.cgi.patterns` runs through php-cgi,** as over HTTP/1.1. It ran in a
   worker before.
 - **A form whose fields do not fit into the memory of a worker is answered 413** instead of ending the worker.
-- **A large answer with status 204 or 304 is sent without its body.**
+- **Answers to `HEAD` and answers with status 204 or 304 have no body and no wrong length,** also from php-cgi. A script
+  that states its own `Content-Length` no longer has it sent twice when it spells the name another way.
+- **A script of `Q.webserver.cgi.patterns` whose visitor has left no longer runs on for nobody.** One that still waits for
+  its turn is dropped, one that runs ends at its next output, unless it called `ignore_user_abort(true)`. With PHP 8.0
+  it runs to its end. A client that closes only its sending side counts as gone too.
 
 ## v0.0.5.0 — php-cgi scripts and large downloads no longer hold up other requests, and `--app` works again
 

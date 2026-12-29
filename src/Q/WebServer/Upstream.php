@@ -227,9 +227,12 @@ class Q_WebServer_Upstream
 	 * @param {resource} $client
 	 * @param {resource} $from closed here
 	 * @param {callable} $begun called when the first bytes have come
-	 * @param {callable} $done called at the end with the status sent and the size of the body
+	 * @param {callable} $done called at the end with the status sent and the size of the body;
+	 *   499 when the client left before the answer began
+	 * @param {callable} [$left] called when the client leaves before that. $from is then
+	 *   closed for writing, and read to its end.
 	 */
-	static function pass($client, $from, $begun, $done)
+	static function pass($client, $from, $begun, $done, $left = null)
 	{
 		$key = (int) $client;
 		stream_set_blocking($from, false);
@@ -237,6 +240,21 @@ class Q_WebServer_Upstream
 		self::$relays[$key] = array('client' => $client, 'up' => $from, 'toUp' => '', 'toClient' => '',
 			'upDone' => false, 'started' => microtime(true), 'got' => false, 'w' => array(),
 			'begun' => $begun, 'done' => $done, 'head' => '', 'size' => 0);
+		// End-of-file is a client that left, as for a queued request
+		// (Q_WebServer_Pool::clientWaiting). The connection ends with this
+		// answer, so whatever else it sends is not looked at.
+		if ($left) self::$relays[$key]['w']['cR'] = Q_Evented::onReadable($client, function () use ($key, $left) {
+			$r =& self::$relays[$key];
+			$bytes = @fread($r['client'], 65536);
+			if ($bytes !== false and $bytes !== '' and !$r['got']) return;
+			if (!$r['got'] and !feof($r['client'])) return;
+			Q_Evented::cancel($r['w']['cR']);
+			unset($r['w']['cR']);
+			if ($r['got']) return;
+			$r['gone'] = true;
+			$left();
+			@stream_socket_shutdown($r['up'], STREAM_SHUT_WR);
+		});
 		self::$relays[$key]['w']['upR'] = Q_Evented::onReadable($from, function () use ($key) { self::fromUpstream($key); });
 	}
 
@@ -306,6 +324,11 @@ class Q_WebServer_Upstream
 			return;
 		}
 		$chunk = @fread($r['up'], 65536);
+		if (!empty($r['gone'])) {
+			if ($chunk !== false and $chunk !== '') $r['begun']();
+			elseif ($chunk === false or feof($r['up'])) self::finish($key);
+			return;
+		}
 		if ($chunk === false or ($chunk === '' and feof($r['up']))) {
 			$r['upDone'] = true;
 			if (isset($r['w']['upR'])) { Q_Evented::cancel($r['w']['upR']); unset($r['w']['upR']); }
@@ -338,6 +361,7 @@ class Q_WebServer_Upstream
 		}
 		unset(self::$relays[$key]);
 		if (isset($r['done'])) {
+			if (!empty($r['gone'])) { $r['done'](499, 0); return; }
 			$end = strpos($r['head'], "\r\n\r\n");
 			$r['done']($end === false ? 502 : (int) substr($r['head'], 9, 3), $end === false ? 0 : $r['size'] - $end - 4);
 		}
