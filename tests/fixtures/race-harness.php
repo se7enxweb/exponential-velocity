@@ -197,7 +197,7 @@ function rh_start($name, $config = array(), $workers = 3, $withPid = true)
 	if (!$port) { fwrite(STDERR, "  FAIL - no free port\n"); exit(1); }
 	// An empty config is still an object: "{}", not "[]".
 	file_put_contents("$base/$name.json", $config ? json_encode($config) : '{}');
-	$cmd = array(PHP_BINARY, __DIR__ . '/../../sbin/qbixserver.php',
+	$cmd = array(PHP_BINARY, __DIR__ . '/../../sbin/' . ($GLOBALS['rh_program'] ?? 'qbixserver.php'),
 		'--config=' . "$base/$name.json", '--root=' . $root,
 		'--port=' . $port, '--workers=' . (int) $workers);
 	// Reachable from this machine only, unless the test names a host itself.

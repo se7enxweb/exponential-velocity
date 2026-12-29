@@ -3111,11 +3111,9 @@ class Q_WebServer_Panel
 		$handler = $tasks[$name]['handler'] ?? $name;
 		// Dispatch in a forked process
 		if (function_exists('pcntl_fork')) {
-			$pid = pcntl_fork();
-			if ($pid === 0) {
+			$pid = Q_WebServer_Fork::start(function () use ($handler) {
 				Q::event($handler);
-				exit(0);
-			}
+			}, array('name' => "scheduled task $name", 'drop' => true));
 			return ['dispatched' => $name, 'handler' => $handler, 'pid' => $pid];
 		}
 		return ['status' => 501, 'error' => 'pcntl_fork not available'];

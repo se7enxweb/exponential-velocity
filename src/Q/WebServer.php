@@ -2221,11 +2221,13 @@ class Q_WebServer
 		$deadline = microtime(true) + $drainTimeout;
 		while (true) {
 			self::closeDrainedClients();
-			// A php-cgi request's connection is no longer among the clients.
-			if ((empty(self::$clients) and !self::$cgiPids and !Q_WebServer_Outbox::busy()) or microtime(true) >= $deadline) break;
+			// The connection of a request in a process of its own is not among the clients.
+			if ((empty(self::$clients) and !self::$requestPids and !self::$waiting and !Q_WebServer_Upstream::passing()
+				and !Q_WebServer_Outbox::busy()) or microtime(true) >= $deadline) break;
 			Q_Evented::tick(0.1); // process pending I/O briefly
 		}
-		foreach (array_keys(self::$cgiPids) as $pid) @posix_kill(-$pid, SIGKILL);
+		foreach (self::$requestPids as $pid => $kind) @posix_kill($kind === 'cgi' ? -$pid : $pid, SIGKILL);
+		foreach (array_keys(self::$waiting) as $key) self::dropWaiting($key);
 
 		// 3. Force-close remaining connections
 		Q_WebServer_Outbox::dropAll();
@@ -2315,7 +2317,7 @@ class Q_WebServer
 		$server = getmypid();
 		$known = array();
 		foreach (self::allPools() as $p) $known = array_merge($known, $p->processIds());
-		foreach (array_keys(self::$workerPids) as $pid) $known[] = (int) $pid;
+		foreach (array_keys(self::$workerPids + self::$requestPids) as $pid) $known[] = (int) $pid;
 		$pid = Q_WebServer_Fork::fork();
 		if ($pid === -1 or $pid === false) return 0;
 		if ($pid > 0) {
@@ -2515,7 +2517,7 @@ class Q_WebServer
 				while (($pid = Q_WebServer_Fork::waitpid(-1, $st, 1)) > 0) {
 					$info = Q_WebServer::$workerPids[$pid] ?? null;
 					unset(Q_WebServer::$workerPids[$pid]);
-					if (isset(Q_WebServer::$cgiPids[$pid])) { unset(Q_WebServer::$cgiPids[$pid]); continue; }
+					if (isset(self::$requestPids[$pid])) { self::processEnded($pid); continue; }
 					if (!$info) { Q_WebServer::noteReaped($pid, $st); continue; }
 
 					$startTime = is_array($info) ? $info['time'] : $info;
@@ -2528,7 +2530,7 @@ class Q_WebServer
 					$ua = is_array($info) ? ($info['userAgent'] ?? '') : '';
 
 					// Check if child exited abnormally
-					if (!pcntl_wifexited($st) || pcntl_wexitstatus($st) !== 0) {
+					if (!Q_WebServer_Fork::endedWell($st)) {
 						// Worker crashed or was killed — record as 502
 						Q_WebServer_Dashboard::recordRequest($method, $uri, 502, $ms, 0, true);
 							if (class_exists('Q_WebServer_Metrics', false)) {
@@ -2609,6 +2611,13 @@ class Q_WebServer
 				foreach (Q_WebServer::$workerPids as $pid => $info) {
 					$startTime = is_array($info) ? $info['time'] : $info;
 					if ($now - $startTime > $timeout) {
+						if (isset($info['answers'])) {
+							// Answered, and recorded, by the server in its place.
+							unset(Q_WebServer::$workerPids[$pid]);
+							@posix_kill($pid, SIGKILL);
+							Q_WebServer_Upstream::giveUp($info['answers'], 504, 'Gateway Timeout');
+							continue;
+						}
 						$ms = round(($now - $startTime) * 1000, 1);
 						$method = is_array($info) ? ($info['method'] ?? 'GET') : 'GET';
 						$uri = is_array($info) ? ($info['uri'] ?? '/') : '/';
@@ -2730,7 +2739,7 @@ class Q_WebServer
 		// Max connections check (cached)
 		static $maxConn = null;
 		if ($maxConn === null) $maxConn = Q_Config::get('Q', 'webserver', 'maxConnections', 1024);
-		if (count(self::$clients) + Q_WebServer_Outbox::closing(self::$clients) >= $maxConn) {
+		if (self::connectionsReach($maxConn)) {
 			$reject = @stream_socket_accept($socket, 0);
 			if ($reject) {
 				@fwrite($reject, "HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
@@ -4840,8 +4849,13 @@ class Q_WebServer
 	 * @param {Q_Uri} $uri
 	 * @return {boolean}
 	 */
-	private static function handleRoute($client, $parsed, $uri)
+	private static function handleRoute($client, $parsed, $uri, $forked = false)
 	{
+		if (!$forked and self::canFork()) {
+			return self::answerInProcess('request', $client, $parsed, function ($client, $parsed) use ($uri) {
+				return self::handleRoute($client, $parsed, $uri, true);
+			});
+		}
 		$module = $uri->module;
 		$action = $uri->action;
 		$routed = $uri->toArray();
@@ -4850,7 +4864,8 @@ class Q_WebServer
 
 		// Set up superglobals
 		$parsed['_scriptPath'] = ''; // no script — handler-based
-		$saved = array($_SERVER, $_GET, $_POST, $_REQUEST, $_COOKIE);		$_SERVER['REQUEST_METHOD'] = $parsed['method'];
+		$saved = array($_SERVER, $_GET, $_POST, $_REQUEST, $_COOKIE);
+		$_SERVER['REQUEST_METHOD'] = $parsed['method'];
 		$_SERVER['REQUEST_URI'] = $parsed['uri'];
 		$_SERVER['QUERY_STRING'] = $parsed['query'];
 		$_SERVER['SERVER_NAME'] = explode(':', $parsed['headers']['host'] ?? 'localhost')[0];
@@ -4891,79 +4906,49 @@ class Q_WebServer
 			if (property_exists('Q_Request', 'input')) Q_Request::$input = $rawBody;
 		}
 
-		// If pcntl available, fork to isolate
-		if (Q_WebServer_Fork::available()) {
-			$pid = Q_WebServer_Fork::fork();
-			if ($pid === 0) {
-				// ── CHILD: run dispatch pipeline ──
-				if (class_exists('Q_WebServer_RunAs', false)) Q_WebServer_RunAs::dropOrExit('request child');
-				self::dropOutputBuffers();
-				ob_start();
-				$status = 200;
-				$headers = array();
+		if ($forked) {
+			// ── In the process forked for this request ──
+			self::dropOutputBuffers();
+			ob_start();
+			$status = 200;
+			$headers = array();
 
-				try {
-					// 1. Validate
-					Q::event("$module/$action/validate", $routed, false, true);
+			try {
+				// 1. Validate
+				Q::event("$module/$action/validate", $routed, false, true);
 
-					// 2. Method handler (get, post, put, delete)
-					if (Q::canHandle("$module/$action/$methodLower")) {
-						Q::event("$module/$action/$methodLower", $routed);
-					} elseif ($method !== 'GET') {
-						$status = 405;
-						echo 'Method Not Allowed';
-					}
-
-					// 3. Response
-					Q::event("$module/$action/response", $routed, false, true);
-
-			$headers = Q_WebServer::getResponseHeaders();
-					$code = http_response_code();
-					if ($code && $code !== 200) $status = $code;
-					if (Q_WebServer::responseCode() !== 200) $status = Q_WebServer::responseCode();
-				} catch (\Throwable $e) {
-					$status = 500;
-					ob_clean();
-					echo json_encode(array('error' => $e->getMessage()));
-					$headers['Content-Type'] = 'application/json';
+				// 2. Method handler (get, post, put, delete)
+				if (Q::canHandle("$module/$action/$methodLower")) {
+					Q::event("$module/$action/$methodLower", $routed);
+				} elseif ($method !== 'GET') {
+					$status = 405;
+					echo 'Method Not Allowed';
 				}
 
-				$body = ob_get_clean();
-				$_method = $parsed['method'] ?? 'GET';
-				$response = compact('status', 'body', 'headers', '_method');
-				Q_WebServer_Headers::processResponse($client, $response, $parsed['headers']);
-				if (is_resource($client)) @fclose($client);
-				exit($status >= 500 ? 1 : 0);
-			} elseif ($pid > 0) {
-				if (is_resource($client)) @fclose($client);
-				$key = (int) $client;
-				if (isset(self::$clientWatchers[$key])) {
-					Q_Evented::cancel(self::$clientWatchers[$key]);
-				}
-				unset(self::$clientWatchers[$key], self::$clients[$key], self::$buffers[$key]);
-				self::$workerPids[$pid] = array(
-					'time' => microtime(true),
-					'method' => $parsed['method'],
-					'uri' => $parsed['uri'],
-					// Client IP and user agent so a worker that crashes (502) or
-					// is killed for running too long (504) is recorded with the
-					// request it was serving. Deliberately not the cookies: a
-					// session id must never enter the error telemetry.
-					'clientIp' => $parsed['clientIp'] ?? ($parsed['_remoteAddr'] ?? ''),
-					'userAgent' => $parsed['headers']['user-agent'] ?? '',
-				);
-				Q_WebServer_Fork::waitpid($pid, $st, 1);
-				self::$lastStatus = -1; // -1 = delegated to child, don't record in parent
-				list($_SERVER, $_GET, $_POST, $_REQUEST, $_COOKIE) = $saved;
-				return false;
+				// 3. Response
+				Q::event("$module/$action/response", $routed, false, true);
+
+				$headers = Q_WebServer::getResponseHeaders();
+				$code = http_response_code();
+				if ($code && $code !== 200) $status = $code;
+				if (Q_WebServer::responseCode() !== 200) $status = Q_WebServer::responseCode();
+			} catch (\Throwable $e) {
+				$status = 500;
+				ob_clean();
+				echo json_encode(array('error' => $e->getMessage()));
+				$headers['Content-Type'] = 'application/json';
 			}
-			// Fork failed — fall through to in-process
+
+			$body = ob_get_clean();
+			$_method = $parsed['method'] ?? 'GET';
+			$response = compact('status', 'body', 'headers', '_method');
+			Q_WebServer_Headers::processResponse($client, $response, $parsed['headers']);
+			return $status >= 500 ? 1 : 0;
 		}
 
-		// EMERGENCY in-process fallback -- reached only when fork() itself failed
-		// (EAGAIN/ENOMEM). This is the ONE path where a process serves more than
-		// one request, so it must explicitly discard the previous request's
-		// captured state. Everything else relies on per-request processes.
+		// In-process, only where there is no fork at all (handleRoute's start).
+		// This is the ONE path where a process serves more than one request, so
+		// it must explicitly discard the previous request's captured state. Everything else relies on per-request processes.
 		// See requireIsolation(): we never get here without pcntl or php-cgi.
 		if (class_exists('Q_Response', false)
 		and method_exists('Q_Response', 'clear')) {
@@ -4974,7 +4959,6 @@ class Q_WebServer
 			Q_Sapi::$delivered = false;
 			Q_Sapi::$entered = false;
 		}
-		@error_log('Q_WebServer: fork failed, serving in-process (state cleared)');
 
 		self::dropOutputBuffers();
 		header_remove();
@@ -5134,16 +5118,11 @@ class Q_WebServer
 			return false;
 		}
 
-		// No pool — fork a single child if pcntl is available.
+		// No pool — a process of its own, if pcntl is available.
 		// This protects the server from exit()/die() in scripts
 		// and prevents blocking the event loop during PHP execution.
-		if (Q_WebServer_Fork::available()) {
-			$pid = Q_WebServer_Fork::fork();
-			if ($pid === -1) {
-				// Fork failed — fall through to in-process execution
-			} elseif ($pid === 0) {
-				// ── CHILD: handle request, write response to client, exit ──
-				if (class_exists('Q_WebServer_RunAs', false)) Q_WebServer_RunAs::dropOrExit('request child');
+		if (self::canFork()) {
+			return self::answerInProcess('request', $client, $parsed, function ($client, $parsed) use ($scriptPath) {
 				$parsed['_scriptPath'] = $scriptPath;
 				$parsed['_client'] = $client; // for SSE/streaming in dispatchToQ
 
@@ -5224,35 +5203,28 @@ class Q_WebServer
 					));
 				});
 
-				$response = self::dispatchToQ($parsed);
-				$emit($response);
-				exit(0);
-			} else {
-				// ── PARENT: close client socket (child owns it now), reap later ──
-				if (is_resource($client)) @fclose($client);
-				$key = (int) $client;
-				if (isset(self::$clientWatchers[$key])) {
-					Q_Evented::cancel(self::$clientWatchers[$key]);
+				try {
+					$emit(self::dispatchToQ($parsed));
+				} catch (\Q_WebServer_ExitSignal $e) {
+					throw $e; // the end of the script, and of this process
+				} catch (\Throwable $e) {
+					if (class_exists('Q_WebServer_ErrorReport')) Q_WebServer_ErrorReport::log($e, 'request');
+					$emit(array('status' => 500, 'body' => self::renderErrorPage(500),
+						'headers' => array('Content-Type' => 'text/html; charset=utf-8')));
+					return 1;
 				}
-				unset(self::$clientWatchers[$key], self::$clients[$key], self::$buffers[$key]);
-				self::$workerPids[$pid] = microtime(true);
-				// Non-blocking reap — don't wait for child
-				Q_WebServer_Fork::waitpid($pid, $st, 1);
-				self::$lastStatus = 200;
-				return false;
-			}
+			});
 		}
 
-		// Fallback: use proc_open to run PHP in a subprocess (Windows,
-		// or fork failed). Safe against exit()/die() — the subprocess
-		// dies, not the server. Slower than fork (no shared classes)
-		// but still provides isolation.
+		// Fallback: use proc_open to run PHP in a subprocess (Windows).
+		// Safe against exit()/die(): the subprocess dies, not the server.
+		// Slower than fork (no shared classes), but still isolated.
 		return self::handlePhpSubprocess($client, $parsed, $scriptPath);
 	}
 
 	/**
 	 * Execute a PHP script in a subprocess via proc_open.
-	 * Used on Windows (no pcntl_fork) or as fallback when fork fails.
+	 * Used on Windows (no pcntl_fork).
 	 * The subprocess gets request data via stdin, returns response via stdout.
 	 * @method handlePhpSubprocess
 	 * @static
@@ -5450,31 +5422,200 @@ WORKER;
 	}
 
 	/** In a process forked for one php-cgi request: true. */
-	private static $cgiChild = false;
+	private static $forRequest = false;
 
 	/** In such a process: whether the visitor's connection is TLS. */
-	private static $cgiTls = false;
+	private static $forRequestTls = false;
 
-	/** Processes forked for php-cgi requests that have not ended, by pid. */
-	static $cgiPids = array();
+	/** Processes forked for one request each that have not ended: pid => kind ("request", "cgi"). */
+	static $requestPids = array();
 
-	/** php-cgi requests whose script may run now, by client key. */
-	private static $cgiRunning = array();
+	/** Requests that wait for one of those to end, by client key. They hold no process. */
+	private static $waiting = array();
 
-	/** php-cgi requests waiting for one of those to finish: key => socket. */
-	private static $cgiWaiting = array();
+	/** How many of them got a 503 instead, and when that was last said. */
+	private static $refused = 0;
+	private static $refusedSaid = 0;
+
+	/** Whether requests can have a process of their own that answers through the server. */
+	private static function canFork()
+	{
+		return function_exists('pcntl_fork') and function_exists('posix_kill') and Q_WebServer_Fork::available();
+	}
 
 	/**
-	 * Run a php-cgi request beside the event loop: handlePhpCgi() in a process
-	 * forked for it, which waits for the script while the server goes on. What
-	 * it answers comes back over a socket pair, and Q_WebServer_Upstream passes
-	 * it to the visitor, whose connection stays the server's (and so does its
-	 * TLS state).
+	 * Answer a request in a process forked for it, beside the event loop.
 	 *
-	 * That process leads a process group, so the script and whatever it starts
-	 * can be ended together. At most Q.webserver.cgi.processes scripts run at
-	 * once; the others wait their turn.
+	 * $work gets a socket to answer on, as if it were the visitor's, and the
+	 * parsed request. What it writes there Q_WebServer_Upstream passes on. The
+	 * visitor's connection stays the server's: its TLS state is never in two
+	 * processes, it counts as open until the answer has left, and a visitor
+	 * who reads slowly holds no process.
 	 *
+	 * At most Q.webserver.maxProcesses of them run at once, and at most
+	 * Q.webserver.cgi.processes for php-cgi. A request beyond that waits, in
+	 * order and without a process, for Q.webserver.waitTimeout seconds at
+	 * most; no more than Q.webserver.maxWaiting do. The others get a 503.
+	 *
+	 * @method answerInProcess
+	 * @static
+	 * @private
+	 * @param {string} $kind "request" or "cgi"
+	 * @param {resource} $client
+	 * @param {array} $parsed
+	 * @param {callable} $work
+	 * @return {boolean} true: the connection has been handed on
+	 */
+	private static function answerInProcess($kind, $client, $parsed, $work)
+	{
+		$key = (int) $client;
+		$job = array('kind' => $kind, 'client' => $client, 'parsed' => $parsed, 'work' => $work,
+			'tls' => self::connectionIsTls($parsed), 'head' => self::$requestHead,
+			// Of this request's host; the server goes on to others'.
+			'root' => self::$rootDir,
+			'host' => class_exists('Q_WebServer_Domains', false) ? Q_WebServer_Domains::$currentHost : null);
+		if (!in_array($kind, array_column(self::$waiting, 'kind'), true) and self::processFree($kind)) {
+			self::startProcess($job);
+			return true;
+		}
+		$most = max(0, (int) Q_Config::get('Q', 'webserver', 'maxWaiting', 512));
+		if (count(self::$waiting) >= $most) {
+			foreach (self::$waiting as $k => $other) {
+				if (!Q_WebServer_Pool::clientWaiting($other['client'])) self::dropWaiting($k);
+			}
+			if (count(self::$waiting) >= $most) {
+				self::refuseWaiting($job);
+				return true;
+			}
+		}
+		$job['timer'] = Q_Evented::delay(max(0.1, (float) Q_Config::get('Q', 'webserver', 'waitTimeout', 10)),
+			function () use ($key) {
+				if (!isset(self::$waiting[$key])) return;
+				$job = self::$waiting[$key];
+				unset(self::$waiting[$key]);
+				self::refuseWaiting($job);
+			});
+		self::$waiting[$key] = $job;
+		return true;
+	}
+
+	/** Whether one more process of this kind may run now. */
+	private static function processFree($kind)
+	{
+		$most = $kind === 'cgi' ? max(1, (int) Q_Config::get('Q', 'webserver', 'cgi', 'processes', 16))
+			: (int) Q_Config::get('Q', 'webserver', 'maxProcesses', 64);
+		if ($most <= 0) return true;
+		$n = count(array_keys(self::$requestPids, $kind, true));
+		if ($n < $most) return true;
+		// One whose end the server was not told of holds no place.
+		foreach (array_keys(self::$requestPids, $kind, true) as $pid) {
+			if (@posix_kill($pid, 0)) continue;
+			unset(self::$requestPids[$pid], self::$workerPids[$pid]);
+			--$n;
+		}
+		return $n < $most;
+	}
+
+	/** Start the process for a request whose turn it is. */
+	private static function startProcess($job)
+	{
+		$pair = @stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, 0);
+		$pid = false;
+		$cgi = $job['kind'] === 'cgi';
+		if ($pair) {
+			$pid = Q_WebServer_Fork::start(function () use ($job, $pair, $cgi) {
+				// The script and whatever it starts can be ended together.
+				if ($cgi) posix_setpgid(0, 0);
+				self::$forRequest = true;
+				self::$forRequestTls = $job['tls'];
+				self::$requestKeepAlive = false;
+				self::$requestHead = $job['head'];
+				self::$rootDir = $job['root'];
+				if ($job['host'] !== null) Q_WebServer_Domains::$currentHost = $job['host'];
+				// The connection is not this process's to keep.
+				$job['parsed']['_keepAlive'] = $job['parsed']['headers']['_keepAlive'] = false;
+				$work = $job['work'];
+				if (!$cgi) return $work($pair[1], $job['parsed']);
+				try {
+					$work($pair[1], $job['parsed']);
+				} finally {
+					// Not only closed: a program the script left running may hold a copy.
+					if (is_resource($pair[1])) @stream_socket_shutdown($pair[1], STREAM_SHUT_RDWR);
+				}
+			}, array('keep' => array($pair[1]), 'name' => $cgi ? 'php-cgi' : 'request child',
+				'drop' => !$cgi, 'quiet' => $cgi));
+		}
+		if (!$pid or $pid < 0) {
+			if ($pair) { fclose($pair[0]); fclose($pair[1]); }
+			self::refuseWaiting($job);
+			return;
+		}
+		if ($cgi) @posix_setpgid($pid, $pid); // whichever of the two comes first
+		self::$requestPids[$pid] = $job['kind'];
+		$parsed = $job['parsed'];
+		$started = microtime(true);
+		// php-cgi has a limit of its own, Q.webserver.cgi.timeout.
+		if (!$cgi) self::$workerPids[$pid] = array('time' => $started, 'answers' => (int) $job['client']);
+		fclose($pair[1]);
+		Q_WebServer_Upstream::pass($job['client'], $pair[0], function ($status, $bytes) use ($parsed, $started, $cgi) {
+			self::recordCompleted($parsed, $status, $bytes, round((microtime(true) - $started) * 1000, 1), !$cgi);
+		});
+	}
+
+	/** A process has ended: whose turn is it? */
+	private static function processEnded($pid)
+	{
+		unset(self::$requestPids[$pid]);
+		foreach (self::$waiting as $key => $job) {
+			if (!self::processFree($job['kind'])) continue;
+			self::dropWaiting($key, false);
+			if (Q_WebServer_Pool::clientWaiting($job['client'])) self::startProcess($job);
+			elseif (is_resource($job['client'])) @fclose($job['client']);
+		}
+	}
+
+	/** Take a request out of the line; $close: its visitor has gone. */
+	private static function dropWaiting($key, $close = true)
+	{
+		$job = self::$waiting[$key];
+		unset(self::$waiting[$key]);
+		Q_Evented::cancel($job['timer']);
+		if ($close and is_resource($job['client'])) @fclose($job['client']);
+	}
+
+	/** No process for this request: 503, and say when to come back. */
+	private static function refuseWaiting($job)
+	{
+		$client = $job['client'];
+		if (is_resource($client)) {
+			self::sendResponse($client, 503, self::renderErrorPage(503), 'text/html; charset=utf-8',
+				array('Retry-After' => '10', 'Connection' => 'close'), $job['head']);
+			Q_WebServer_Outbox::close($client);
+		}
+		self::recordCompleted($job['parsed'], 503, 0, 0);
+		++self::$refused;
+		if (microtime(true) - self::$refusedSaid < 10) return;
+		fwrite(STDERR, sprintf("  processes: %d running, %d request(s) waiting; %d answered 503 (Q.webserver.maxProcesses, waitTimeout)\n",
+			count(self::$requestPids), count(self::$waiting), self::$refused));
+		self::$refused = 0;
+		self::$refusedSaid = microtime(true);
+	}
+
+	/** Whether there are at least $most connections whose request is not answered in full. */
+	private static function connectionsReach($most)
+	{
+		$pools = self::allPools();
+		$n = count(self::$clients);
+		foreach ($pools as $p) if (method_exists($p, 'connections')) $n += $p->connections();
+		if (!self::$waiting and !Q_WebServer_Outbox::busy() and !Q_WebServer_Upstream::$relays) return $n >= $most;
+		// One may be in several of these.
+		return $n + count(array_diff_key(self::$waiting + Q_WebServer_Upstream::$relays + Q_WebServer_Outbox::connections(),
+			self::$clients)) >= $most;
+	}
+
+	/**
+	 * Run a php-cgi request: handlePhpCgi() in a process of its own, which
+	 * waits for the script while the server goes on (answerInProcess()).
 	 * Without fork (Windows) the script is waited for right here.
 	 *
 	 * @method startPhpCgi
@@ -5484,85 +5625,18 @@ WORKER;
 	 */
 	private static function startPhpCgi($client, $parsed, $scriptPath, $cgiBinary)
 	{
-		$pair = $pid = false;
-		if (function_exists('pcntl_fork') and function_exists('posix_setpgid') and function_exists('posix_kill')) {
-			$pair = @stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, 0);
-			// Log lines still in memory are written once, here, not again by the child.
-			if (class_exists('Q_WebServer_Log', false)) Q_WebServer_Log::flush();
-			if ($pair) $pid = pcntl_fork();
-		}
-		if ($pid === false or $pid === -1) {
-			if ($pair) { fclose($pair[0]); fclose($pair[1]); }
+		if (!self::canFork() or !function_exists('posix_setpgid')) {
 			return self::handlePhpCgi($client, $parsed, $scriptPath, $cgiBinary);
 		}
-
-		if ($pid === 0) {
-			// ── CHILD ── Ends with SIGKILL: no shutdown function and no
-			// destructor of what it inherited may run here.
-			posix_setpgid(0, 0);
-			if (function_exists('pcntl_async_signals')) pcntl_async_signals(false);
-			// Handlers, not SIG_IGN, which php-cgi would inherit.
-			foreach (array(SIGTERM, SIGINT, SIGHUP) as $sig) pcntl_signal($sig, function () {});
-			pcntl_signal(SIGCHLD, SIG_DFL);
-			try {
-				self::$cgiChild = true;
-				self::$cgiTls = self::connectionIsTls($parsed);
-				self::$requestKeepAlive = false;
-				$parsed['headers']['_keepAlive'] = false;
-				foreach (self::allPools() as $p) $p->detachInChild();
-				self::closeInheritedDescriptors();
-				Q_WebServer_Pool::closeInheritedSockets($pair[1]);
-				if (is_resource($pair[0])) fclose($pair[0]);
-				// Its turn: a byte from the server. Without one the server is gone.
-				do { $go = (string) fread($pair[1], 1); } while ($go === '' and !feof($pair[1]));
-				if ($go !== '') self::handlePhpCgi($pair[1], $parsed, $scriptPath, $cgiBinary);
-			} catch (\Throwable $e) {
-				if (class_exists('Q_WebServer_ErrorReport')) Q_WebServer_ErrorReport::log($e, 'php-cgi');
-			} finally {
-				// Whatever happened, this process never goes back to the event loop.
-				// Shut down, not only closed: a program the script left running may hold a copy.
-				if (is_resource($pair[1])) @stream_socket_shutdown($pair[1], STREAM_SHUT_RDWR);
-				posix_kill(getmypid(), SIGKILL);
-			}
-			exit(0);
-		}
-
-		// ── SERVER ──
-		@posix_setpgid($pid, $pid); // whichever of the two comes first
-		self::$cgiPids[$pid] = true;
-		fclose($pair[1]);
-		$key = (int) $client;
-		$started = microtime(true);
-		self::$cgiWaiting[$key] = $pair[0];
-		$over = function () use ($key) {
-			unset(self::$cgiRunning[$key], self::$cgiWaiting[$key]);
-			self::nextPhpCgi();
-		};
-		Q_WebServer_Upstream::pass($client, $pair[0], $over, function ($status, $bytes) use ($over, $parsed, $started) {
-			$over();
-			self::recordCompleted($parsed, $status, $bytes, round((microtime(true) - $started) * 1000, 1), false);
+		return self::answerInProcess('cgi', $client, $parsed, function ($client, $parsed) use ($scriptPath, $cgiBinary) {
+			self::handlePhpCgi($client, $parsed, $scriptPath, $cgiBinary);
 		});
-		self::nextPhpCgi();
-		return true;
-	}
-
-	/** Let waiting php-cgi requests begin while fewer than Q.webserver.cgi.processes run. */
-	private static function nextPhpCgi()
-	{
-		$most = max(1, (int) Q_Config::get('Q', 'webserver', 'cgi', 'processes', 16));
-		while (self::$cgiWaiting and count(self::$cgiRunning) < $most) {
-			$key = array_key_first(self::$cgiWaiting);
-			$socket = self::$cgiWaiting[$key];
-			unset(self::$cgiWaiting[$key]);
-			self::$cgiRunning[$key] = true;
-			@fwrite($socket, "\n");
-		}
 	}
 
 	/** Whether what is written to $client goes out over TLS, also from a process that answers through the server. */
 	static function streamIsTls($client)
 	{
-		if (self::$cgiChild) return self::$cgiTls;
+		if (self::$forRequest) return self::$forRequestTls;
 		return is_resource($client) and !empty(@stream_get_meta_data($client)['crypto']);
 	}
 
@@ -5637,7 +5711,7 @@ WORKER;
 	private static function cgiEnd($process)
 	{
 		$pid = proc_get_status($process)['pid'];
-		if (!self::$cgiChild) {
+		if (!self::$forRequest) {
 			Q_WebServer_Process::terminate($pid, true) or proc_terminate($process, 9);
 			proc_close($process);
 			return;
@@ -5778,7 +5852,7 @@ WORKER;
 		// Still running at the limit: answer the visitor first, then end it.
 		if ($exitCode === null) {
 			self::sendResponse($client, 504, self::renderErrorPage(504), 'text/html; charset=utf-8');
-			if (self::$cgiChild) @stream_socket_shutdown($client, STREAM_SHUT_RDWR);
+			if (self::$forRequest) @stream_socket_shutdown($client, STREAM_SHUT_RDWR);
 			Q_WebServer_Log::error("CGI ($scriptPath): stopped after {$timeout}s (Q.webserver.cgi.timeout)",
 				'', $parsed['headers']['host'] ?? null);
 			self::cgiEnd($process);
@@ -5999,69 +6073,19 @@ WORKER;
 				array_map('strtolower', array_keys($typeHeaders)))
 		);
 
-		// ── Large file fork ──
-		// Files over 1MB are served by a forked child process so the parent's
-		// event loop isn't blocked by the writeAll() loop. The child inherits
-		// the client socket, writes the full response, and exits.
-		// Threshold: 1MB (below this, inline write is faster than fork overhead).
-		// Never over TLS. A forked child gets a copy of the OpenSSL state,
-		// and record sequence numbers are part of that state: once two
-		// processes are emitting records for one connection the numbering no
-		// longer agrees with what the client expects, and the client drops
-		// the connection reporting a MAC failure --
-		//
-		//     SSL_ERROR_BAD_MAC_READ
-		//
-		// -- for the one asset that happened to be over the threshold, while
-		// every smaller asset on the same page loaded normally. Serving it
-		// inline costs the event loop one writeAll(); serving it from a child
-		// costs the whole connection.
+		// ── Large files ──
+		// Over 1 MB a file goes out as it is, from the disk, as the visitor
+		// takes it (Q_WebServer_Outbox).
 		$meta = is_resource($client) ? @stream_get_meta_data($client) : array();
-		$isTls = !empty($meta['crypto']);
-
-		if (!$isTls && $size > 1048576 && Q_WebServer_Fork::available()) {
-			$connHeader = 'close'; // forked child always closes
-			$out = "HTTP/1.1 200 OK\r\n" . $baseHeaders
+		if (empty($meta['crypto']) && $size > 1048576) {
+			self::$lastStatus = 200;
+			self::$lastBytes = $size;
+			if (self::send($client, "HTTP/1.1 200 OK\r\n" . $baseHeaders
 				. "Content-Length: $size\r\n"
-				. "Connection: close\r\n\r\n";
-			// HEAD describes what this GET sends -- the file as it is -- and
-			// needs no child to do it. Left to the paths below, it announced
-			// the compressed length the GET never sends.
-			if ($method === 'HEAD') {
-				self::$lastStatus = 200;
-				self::$lastBytes = $size;
-				self::send($client, "HTTP/1.1 200 OK\r\n" . $baseHeaders
-					. "Content-Length: $size\r\n"
-					. "Connection: " . ($keepAlive ? 'keep-alive' : 'close') . "\r\n\r\n");
-				return;
+				. "Connection: " . ($keepAlive ? 'keep-alive' : 'close') . "\r\n\r\n") and $method !== 'HEAD') {
+				self::sendFile($client, $fsPath, $size);
 			}
-			$pid = Q_WebServer_Fork::fork();
-			if ($pid === 0) {
-				// Child: write headers + stream file in chunks
-				stream_set_blocking($client, true);
-				$ok = self::writeAll($client, $out);
-				if ($ok !== false) {
-					$fp = fopen($fsPath, 'rb');
-					if ($fp) {
-						while (!feof($fp)) {
-							$chunk = fread($fp, 65536);
-							if ($chunk === false || $chunk === '') break;
-							if (!self::writeAll($client, $chunk)) break;
-						}
-						fclose($fp);
-					}
-				}
-				if (is_resource($client)) @fclose($client);
-				exit(0);
-			}
-			if ($pid > 0) {
-				// Parent: close our copy of the socket, back to event loop
-				if (is_resource($client)) @fclose($client);
-				self::$lastStatus = 200;
-				self::$lastBytes = $size;
-				return;
-			}
-			// Fork failed — fall through to inline write
+			return;
 		}
 
 		// Companion .headers file
@@ -7608,6 +7632,7 @@ WORKER;
 			// every other one, including any the worker adds later.
 			register_shutdown_function(function () {
 				register_shutdown_function(function () {
+					if (Q_WebServer_Fork::$started) Q_WebServer_Fork::end();
 					posix_kill(getmypid(), SIGKILL);
 				});
 			});

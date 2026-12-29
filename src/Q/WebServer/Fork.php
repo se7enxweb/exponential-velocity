@@ -10,10 +10,12 @@
  * Fallback:    returns false if neither is available.
  *
  * Usage:
- *   $pid = Q_WebServer_Fork::fork();
- *   if ($pid === 0)      -- child
- *   elseif ($pid > 0)    -- parent, $pid = child PID
+ *   $pid = Q_WebServer_Fork::start(function () { ... });
+ *   if ($pid > 0)        -- running, $pid = child PID
  *   else                 -- fork failed or unavailable
+ *
+ * fork() itself is for processes that become something else: a worker, the
+ * zygote, another server. What they run belongs in only().
  */
 class Q_WebServer_Fork
 {
@@ -92,6 +94,116 @@ class Q_WebServer_Fork
 			default:
 				return false;
 		}
+	}
+
+	/**
+	 * Run $work in a process of its own, forked from the server, and end it.
+	 *
+	 * Every process the server forks beside its event loop starts here. What
+	 * such a process inherits is not its own: other visitors' connections,
+	 * the answers waiting for them, the listeners, the workers' sockets. It
+	 * lets go of all that first. And it must never get back into the event
+	 * loop, where it would go on as a second server; see only().
+	 *
+	 * @method start
+	 * @static
+	 * @param {callable} $work may return an exit status
+	 * @param {array} [$options]
+	 *   "keep": streams the process goes on using;
+	 *   "name": what it is, for the log;
+	 *   "drop": true to give up root first, for the application's own code;
+	 *   "quiet": true to end without shutdown functions and destructors
+	 * @return {integer|false} as fork(), in the server only
+	 */
+	static function start($work, $options = array())
+	{
+		// Lines still in memory are written once, here, not again by the child.
+		if (class_exists('Q_WebServer_Log', false)) Q_WebServer_Log::flush();
+		$pid = self::fork();
+		if ($pid !== 0) return $pid;
+		self::$started = true;
+		self::only(function () use ($work, $options) {
+			if (function_exists('pcntl_signal')) {
+				// The server's handlers would stop the server's things. Not
+				// SIG_IGN, which a program started from here would inherit.
+				if (function_exists('pcntl_async_signals')) pcntl_async_signals(false);
+				foreach (array(SIGTERM, SIGINT, SIGHUP) as $signal) pcntl_signal($signal, function () {});
+				pcntl_signal(SIGCHLD, SIG_DFL);
+			}
+			$keep = $options['keep'] ?? array();
+			foreach (Q_WebServer::allPools() as $pool) {
+				if (method_exists($pool, 'detachInChild')) $pool->detachInChild();
+			}
+			Q_WebServer::closeInheritedDescriptors();
+			Q_WebServer_Pool::closeInheritedSockets($keep);
+			if (!empty($options['drop']) and class_exists('Q_WebServer_RunAs')) {
+				Q_WebServer_RunAs::dropOrExit($options['name'] ?? 'child');
+			}
+			return $work();
+		}, $options['name'] ?? 'child', !empty($options['quiet']));
+	}
+
+	/**
+	 * Do $work and end this process, whatever happens in it: an exception
+	 * ends here, and so does an exit() that throws (Q_WebServer_Compat).
+	 * Never returns.
+	 * @method only
+	 * @static
+	 * @param {callable} $work
+	 * @param {string} [$name]
+	 * @param {boolean} [$quiet] see start()
+	 */
+	static function only($work, $name = 'child', $quiet = false)
+	{
+		$status = 1;
+		self::$failed = true;
+		try {
+			try {
+				$status = (int) $work();
+			} catch (\Q_WebServer_ExitSignal $e) {
+				$status = $e->status;
+			} catch (\Throwable $e) {
+				fwrite(STDERR, date('H:i:s') . " $name failed: " . $e->getMessage() . "\n");
+				if (class_exists('Q_WebServer_ErrorReport', false)) Q_WebServer_ErrorReport::log($e, $name);
+			}
+			self::$failed = $status !== 0;
+			if (!$quiet) exit($status);
+		} finally {
+			// Reached when nothing above has ended the process.
+			self::end();
+		}
+	}
+
+	/** Whether this process came from start(). */
+	static $started = false;
+
+	/** Whether the work of this process went wrong. */
+	private static $failed = false;
+
+	/**
+	 * End at once, by a signal: no shutdown functions, no destructors. With
+	 * SIGUSR2 when all went well (see endedWell()), else with SIGKILL.
+	 */
+	static function end()
+	{
+		if (function_exists('posix_kill')) {
+			$last = error_get_last();
+			$fatal = E_ERROR | E_PARSE | E_CORE_ERROR | E_COMPILE_ERROR;
+			if (!self::$failed and !($last and ($last['type'] & $fatal))) {
+				pcntl_signal(SIGUSR2, SIG_DFL);
+				posix_kill(getmypid(), SIGUSR2);
+			}
+			posix_kill(getmypid(), SIGKILL);
+		}
+		exit(self::$failed ? 1 : 0);
+	}
+
+	/** Whether a wait status is that of a process whose work went well. */
+	static function endedWell($status)
+	{
+		if (!function_exists('pcntl_wifexited')) return $status === 0;
+		return pcntl_wifexited($status) ? pcntl_wexitstatus($status) === 0
+			: (pcntl_wifsignaled($status) and pcntl_wtermsig($status) === SIGUSR2);
 	}
 
 	/**

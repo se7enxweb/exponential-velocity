@@ -23,7 +23,7 @@ class Q_WebServer_Outbox
 	const PIECE = 262144;
 
 	/** How many of them one client may have before the others get their turn. */
-	const PIECES = 16;
+	const PIECES = 2;
 
 	/** The same for a client whose answer waits in a file, once memory is short. TLS needs 16 KB. */
 	const SMALL_PIECE = 32768;
@@ -116,16 +116,20 @@ class Q_WebServer_Outbox
 		return (bool) self::$queues;
 	}
 
-	/**
-	 * How many connections are open only for what still waits here.
-	 * @method closing
-	 * @static
-	 * @param {array} $clients the server's own, by connection
-	 * @return {integer}
-	 */
-	static function closing($clients)
+	/** What waits, by connection. */
+	static function connections()
 	{
-		return self::$queues ? count(array_diff_key(self::$queues, $clients)) : 0;
+		return self::$queues;
+	}
+
+	/** How many bytes wait for this client. */
+	static function size($client)
+	{
+		$n = 0;
+		foreach (self::$queues[(int) $client]['parts'] ?? array() as $part) {
+			$n += isset($part['s']) ? strlen($part['s']) - $part['at'] : $part['left'];
+		}
+		return $n;
 	}
 
 	/**
@@ -175,6 +179,7 @@ class Q_WebServer_Outbox
 	protected static function add($client, $part)
 	{
 		$key = (int) $client;
+		if (isset(self::$queues[$key]) and isset($part['s']) and self::join($key, $part['s'])) return self::settle($key);
 		if (isset($part['s'])) self::$held += strlen($part['s']);
 		if (isset(self::$queues[$key])) {
 			self::$queues[$key]['parts'][] = $part;
@@ -184,6 +189,32 @@ class Q_WebServer_Outbox
 		self::$queues[$key] = array('client' => $client, 'parts' => array($part),
 			'moved' => microtime(true), 'close' => false, 'then' => null, 'w' => null, 't' => null);
 		return self::pump($key);
+	}
+
+	/**
+	 * Put a string behind the last part, where that is one of ours: an answer
+	 * that comes in many pieces is not to become as many parts, and files.
+	 * @return {boolean} false: it has to be a part of its own
+	 */
+	protected static function join($key, $data)
+	{
+		$parts =& self::$queues[$key]['parts'];
+		$last = count($parts) - 1;
+		if (isset($parts[$last]['s'])) {
+			$parts[$last]['s'] .= $data;
+			self::$held += strlen($data);
+			return true;
+		}
+		if (empty($parts[$last]['own'])) return false;
+		$file = $parts[$last]['f'];
+		$at = ftell($file);
+		fseek($file, 0, SEEK_END);
+		$end = ftell($file);
+		$ok = @fwrite($file, $data) === strlen($data);
+		if (!$ok) ftruncate($file, $end);
+		else $parts[$last]['left'] += strlen($data);
+		fseek($file, $at);
+		return $ok;
 	}
 
 	/**
@@ -279,7 +310,7 @@ class Q_WebServer_Outbox
 		if (!$file) return self::$held <= 2 * self::limit() ? true : self::cut($key, 'no room for its answer');
 		rewind($file);
 		$parts[$last] = array('s' => substr($parts[$last]['s'], $parts[$last]['at'], self::SMALL_PIECE), 'at' => 0);
-		$parts[] = array('f' => $file, 'left' => $size - $from);
+		$parts[] = array('f' => $file, 'left' => $size - $from, 'own' => true);
 		self::$held += self::SMALL_PIECE - $size;
 		return true;
 	}
@@ -319,6 +350,8 @@ class Q_WebServer_Outbox
 		self::forget($key);
 		Q_WebServer::closeClient($key);
 		if (is_resource($client)) @fclose($client);
+		// Nobody is left to read what a process still writes for it.
+		if (isset(Q_WebServer_Upstream::$relays[$key]['done'])) Q_WebServer_Upstream::finish($key);
 		return false;
 	}
 

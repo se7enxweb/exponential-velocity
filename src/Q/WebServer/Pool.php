@@ -202,14 +202,15 @@ class Q_WebServer_Pool
 	static function closeInheritedSockets($keep)
 	{
 		if (!function_exists('get_resources')) return 0;
-		$keepId = (int) $keep;
+		$keepIds = array();
+		foreach (is_array($keep) ? $keep : array($keep) as $k) $keepIds[(int) $k] = true;
 		$std = array();
 		foreach (array('STDIN', 'STDOUT', 'STDERR') as $c) {
 			if (defined($c)) $std[(int) constant($c)] = true;
 		}
 		$closed = 0;
 		foreach (get_resources('stream') as $id => $res) {
-			if ($id === $keepId or isset($std[$id])) continue;
+			if (isset($keepIds[$id]) or isset($std[$id])) continue;
 			$meta = @stream_get_meta_data($res);
 			$type = strtolower((string) ($meta['stream_type'] ?? ''));
 			if (strpos($type, 'socket') === false) continue;
@@ -1093,8 +1094,9 @@ class Q_WebServer_Pool
 			// switch leaves holding nothing of the server's.
 			$this->dropToIdentity('worker');
 			self::workerSignals();
-			self::childRun($pair[1], $this->octane, $this->maxRequests);
-			exit(0);
+			Q_WebServer_Fork::only(function () use ($pair) {
+				self::childRun($pair[1], $this->octane, $this->maxRequests);
+			}, 'worker');
 		}
 
 		// ── PARENT ──
@@ -1168,8 +1170,9 @@ class Q_WebServer_Pool
 			// The zygote gives up root itself, so every worker it forks is born
 			// as the worker user and never held root at all.
 			$this->dropToIdentity('zygote');
-			self::zygoteMain($ctl[1], $this->octane, $this->maxRequests);
-			exit(0);
+			Q_WebServer_Fork::only(function () use ($ctl) {
+				self::zygoteMain($ctl[1], $this->octane, $this->maxRequests);
+			}, 'zygote');
 		}
 		socket_close($ctl[1]);
 		// A reply is four bytes; never wait long on a zygote that stopped.
@@ -1241,8 +1244,9 @@ class Q_WebServer_Pool
 					Q_WebServer_CompatFileWrapper::forgetStats(true);
 					Q_WebServer_CompatFileWrapper::rememberExistence(true);
 				}
-				self::childRun($stream, $octane, $maxReqs);
-				exit(0);
+				Q_WebServer_Fork::only(function () use ($stream, $octane, $maxReqs) {
+					self::childRun($stream, $octane, $maxReqs);
+				}, 'worker');
 			}
 			if (is_resource($fd)) @fclose($fd);
 			else socket_close($fd);
@@ -4315,6 +4319,15 @@ class Q_WebServer_Pool
 			@socket_close($this->zygote['ctl']);
 			$this->zygote = null;
 		}
+	}
+
+	/** Connections whose request waits here or is with a worker; those of HTTP/2 stay with the server. */
+	function connections()
+	{
+		$n = 0;
+		foreach ($this->workers as $i => $w) if ($w['busy'] and empty($this->workerResponders[$i])) ++$n;
+		foreach ($this->pending as $p) if (empty($p[3])) ++$n;
+		return $n;
 	}
 
 	function idleCount()
