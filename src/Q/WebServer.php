@@ -5110,10 +5110,8 @@ class Q_WebServer
 		// This is the ONE path where a process serves more than one request, so
 		// it must explicitly discard the previous request's captured state. Everything else relies on per-request processes.
 		// See requireIsolation(): we never get here without pcntl or php-cgi.
-		if (class_exists('Q_Response', false)
-		and method_exists('Q_Response', 'clear')) {
-			Q_WebServer_State::clear();
-		}
+		self::clearResponseState();
+		if (class_exists('Q_WebServer_State', false)) Q_WebServer_State::clear();
 		if (class_exists('Q_Sapi', false)) {
 			Q_Sapi::$captured = null;
 			Q_Sapi::$delivered = false;

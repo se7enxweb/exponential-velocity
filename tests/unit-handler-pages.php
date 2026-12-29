@@ -152,6 +152,8 @@ foreach ($ways as $how => $c) {
 		$got = array($ask("/t/$p", 'GET', "X-Key: a\r\n")[1], $ask("/t/$p", 'GET', "X-Key: a\r\n")[1], $ask("/t/$p")[0]);
 		check("$how: an answer behind $what is not kept", $got, array('for you', 'for you', 403));
 	}
+	$ask('/t/leads');
+	check("$how: no header of the answer before", preg_match('/^(?:location|x-why):/mi', $ask('/t/open')[2]), 0);
 	if (!$fork) {
 		$since();
 		check("$how: one without is", array($ask('/t/plain')[1], $ask('/t/plain')[1], $since()), array('for you', 'for you', 't/plain/get'));
