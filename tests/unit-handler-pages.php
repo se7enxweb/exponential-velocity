@@ -43,6 +43,14 @@ $put('t/bakes/get', 'Q_Response::header("Set-Cookie: sid=1; Path=/"); Q_Response
 // The check as a hook of the page's event.
 $put('t/hooked/get', 'Q_Response::header("Cache-Control: public, max-age=60"); echo "for you";');
 file_put_contents("$base/handlers/t/check.php", '<?php function t_check(&$p, &$r) { if (empty($_SERVER["HTTP_X_KEY"])) { http_response_code(403); exit; } }');
+// For HEAD: one with a handler of its own, and streams that never end by themselves.
+$put('t/own/get', 'echo "of get";');
+$put('t/own/head', 'Q_Response::header("X-Own: yes"); echo "of head";');
+$beat = "$base/beat";   // written before the flush(), which is where a page in the server's own process ends
+$put('t/events/get', 'Q_Response::header("Content-Type: text/event-stream"); while (true) { echo "data: 1\n\n"; file_put_contents("' . $beat . '", microtime(true)); @ob_flush(); flush(); usleep(50000); }');
+$put('t/closes/get', 'Q_Response::header("Content-Type: text/event-stream"); while (@ob_end_clean()); while (true) { echo "data: 1\n\n"; file_put_contents("' . $beat . '", microtime(true)); flush(); usleep(50000); }');
+$put('t/sleeps/get', 'Q_Response::header("Content-Type: text/event-stream"); while (true) { try { echo "data: 1\n\n"; file_put_contents("' . $beat . '", microtime(true)); sleep(30); } catch (\\Throwable $e) {} }');
+$put('t/slow/get', 'Q_Response::header("X-Slow: yes"); echo "s"; usleep(1500000); echo "low";');
 // Those that refuse, each in its way.
 $refuse = array('exits' => array('http_response_code(403); echo "no"; exit;', 403),
 	'throws' => array('throw new Exception("not you");', 500), 'sets' => array('http_response_code(403); echo "no";', 403),
@@ -127,6 +135,32 @@ foreach ($ways as $how => $c) {
 	check("$how: no such page", array($ask('/t/none')[0], $ask('/t/none', 'POST', "Content-Length: 0\r\n")[0], $ask('/t/a.b')[0]), array(404, 404, 404));
 	check("$how: a file without its function", $ask('/t/wrong')[0], 500);
 	check("$how: ...named in the log", strpos(rh_log($name), 'handlers/t/wrong/get.php does not define the function t_wrong_get()') !== false, true);
+	// ── HEAD: the GET without its body ──
+	$length = function ($head) { return preg_match('/^content-length: (\d+)/mi', $head, $m) ? (int) $m[1] : null; };
+	$since();
+	foreach (array('all' => array(3, 't/all/get t/all/response'), 'last' => array(13, 't/last/response'), 'exit' => array(6, 't/exit/get'), 'slow' => array(4, 't/slow/get')) as $page => $want) {
+		$get = $ask("/t/$page", 'GET', $auth);
+		$since();
+		$got = $ask("/t/$page", 'HEAD', $auth);
+		check("$how: HEAD of $page", array($got[0], $got[1], $length($got[2]), $since()), array(200, '', $want[0], $want[1]));
+		$names = function ($head) { preg_match_all('/^([\w-]+):/m', strtolower($head), $m); sort($m[1]); return $m[1]; };
+		check("$how: HEAD of $page: the headers of the GET", $names($got[2]), $names($get[2]));
+	}
+	$got = $ask('/t/own', 'HEAD');
+	check("$how: HEAD with a head.php", array($got[0], $got[1], stripos($got[2], "\r\nx-own: yes") !== false, $since()), array(200, '', true, 't/own/head'));
+	check("$how: HEAD without a get.php", array($ask('/t/form', 'HEAD')[0], $ask('/t/none', 'HEAD')[0], $since()), array(405, 404, ''));
+	// A page that runs in a worker ends with its flush(), one in a process of its own in any case.
+	foreach ($fork ? array('events', 'closes', 'sleeps') : array('events', 'closes') as $page) {
+		$t = microtime(true);
+		$got = $ask("/t/$page", 'HEAD');
+		check("$how: HEAD of the stream $page", array($got[0], $got[1], stripos($got[2], 'text/event-stream') !== false, microtime(true) - $t < 6), array(200, '', true, true));
+		usleep(400000);
+		$last = (string) @file_get_contents($beat);
+		usleep(1300000);
+		check("$how: ...which has ended", array($last !== '', (string) @file_get_contents($beat) === $last), array(true, true));
+		@unlink($beat);
+	}
+	check("$how: the next page is answered", $ask('/t/open')[1], 'open');
 	list($status, $body) = $ask('/t/fail');
 	check("$how: an exception, in the log only", array($status, strpos($body, 'internal detail'), strpos(rh_log($name), 'internal detail') !== false), array(500, false, true));
 	check("$how: the fallback's handler", array_slice($ask('/one/two/three'), 0, 2), array(404, 'lost'));
