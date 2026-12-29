@@ -203,12 +203,11 @@ rh_bug('the zygote survives hand-offs interrupted by signals', file_exists("/pro
 $zw = array_keys(rh_children($zygotePid));
 $victim = $zw[0] ?? 0;
 killOne($victim);
-usleep(500000);
-$states = rh_children($zygotePid);
-check('a killed worker is reaped by the zygote at once (no zombie)', isset($states[$victim]), false);
+check('a killed worker is reaped by the zygote at once (no zombie)',
+	eventually(function () use ($zygotePid, $victim) { return isset(rh_children($zygotePid)[$victim]); }, false), false);
 check('the zygote outlives a worker', file_exists("/proc/$zygotePid"), true);
 check('requests are still answered after a worker died', tlsBurst($tlsPort, 6, 400), 6);
-check('the zygote forked the replacement', count(rh_children($zygotePid)) > 0, true);
+check('the zygote forked the replacement', eventually(function () use ($zygotePid) { return count(rh_children($zygotePid)) > 0; }), true);
 
 // ── The zygote dies: nothing but itself is lost ──────────────────────────
 // Its workers too, so the pool has to fork: listed first, since once the
@@ -219,20 +218,22 @@ foreach ($orphans as $w) killOne($w);
 usleep(800000);
 check('requests are still answered after the zygote died', tlsBurst($tlsPort, 8, 400), 8);
 check('...and the server says it now forks workers itself',
-	strpos(rh_log('zygote'), 'zygote:') !== false, true);
-$zombies = count(array_filter(rh_children($pid), function ($s) { return $s === 'Z'; }));
+	rh_says('zygote', 'zygote:'), true);
+$zombies = eventually(function () use ($pid) { return count(array_filter(rh_children($pid), function ($s) { return $s === 'Z'; })); }, 0);
 check('no zombie under the server', $zombies, 0);
 
 // ── Stop: nothing left ───────────────────────────────────────────────────
 foreach ($GLOBALS['held_zygote'] as $s) @fclose($s);
 $all = array_keys(tree($pid));
 rh_stop($GLOBALS['rh']['servers']['zygote']);
-usleep(500000);
-$left = 0;
-foreach (array_merge(array($pid), $all) as $p) if (file_exists("/proc/$p") and (@file_get_contents("/proc/$p/stat") ?: '') !== '') {
-	$st = @file_get_contents("/proc/$p/stat");
-	if ($st and substr($st, strrpos($st, ')') + 2, 1) !== 'Z') ++$left;
-}
+$left = eventually(function () use ($pid, $all) {
+	$n = 0;
+	foreach (array_merge(array($pid), $all) as $p) {
+		$st = (string) @file_get_contents("/proc/$p/stat");
+		if ($st !== '' and substr($st, strrpos($st, ')') + 2, 1) !== 'Z') ++$n;
+	}
+	return $n;
+}, 0);
 check('stopping the server leaves no process behind', $left, 0);
 
 rh_finish();

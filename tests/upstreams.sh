@@ -72,7 +72,7 @@ echo "  front=$FRONT back=$BACK sock=$SOCK"
 ( setsid "$PHP" "$WS/sbin/qbixserver.php" --root="$TMP/front" --port=$FRONT --host=127.0.0.1 --workers=2 \
     --config="$TMP/front.json" >"$TMP/front.log" 2>&1 </dev/null & )
 for p in $FRONT $BACK; do
-    for _ in $(seq 1 40); do sleep 0.3; curl -s -o /dev/null --max-time 1 "http://127.0.0.1:$p/" && break; done
+    for _ in $(seq 1 200); do sleep 0.3; curl -s -o /dev/null --max-time 1 "http://127.0.0.1:$p/" && break; done
 done
 
 r=$(curl -s --max-time 5 -H 'Host: back.test' "http://127.0.0.1:$FRONT/echo.php?x=1&y=2")

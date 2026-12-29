@@ -27,6 +27,7 @@
  *   php tests/unit-worker-connection-lost-recycles.php
  */
 
+require_once __DIR__ . '/fixtures/eventually.php';
 if (!defined('DS')) define('DS', DIRECTORY_SEPARATOR);
 
 $pass = 0;
@@ -153,8 +154,7 @@ check('the request that finds the connection gone answers 500', $st, 500);
 list($st, $b) = fetch('/index.php', $port);
 check('the next request is answered', $st, 200);
 check('...by a fresh worker', pidOf($b) !== $first && pidOf($b) > 0, true);
-$log = (string) @file_get_contents("$base/lost.log");
-check('the log says why the worker was replaced', strpos($log, 'connection lost: SQLSTATE[HY000]: General error: 7 no connection to the server') !== false, true);
+check('the log says why the worker was replaced', eventually(function () use ($base) { return strpos((string) @file_get_contents("$base/lost.log"), 'connection lost: SQLSTATE[HY000]: General error: 7 no connection to the server') !== false; }), true);
 
 // -- Server errors in a row --
 

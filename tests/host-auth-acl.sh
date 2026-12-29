@@ -54,7 +54,7 @@ echo " Velocity -- a password file readable through an access list"
 echo "=============================================="
 ( setsid "$PHP" "$WS/sbin/qbixserver.php" --root="$R" --port=$PORT --host=127.0.0.1 --workers=2 --user=nobody --drop-master \
     --config="$TMP/conf.json" >"$TMP/server.log" 2>&1 </dev/null & )
-up=0; for _ in $(seq 1 60); do sleep 0.3; curl -s -o /dev/null --max-time 1 "http://127.0.0.1:$PORT/" && { up=1; break; }; done
+up=0; for _ in $(seq 1 200); do sleep 0.3; curl -s -o /dev/null --max-time 1 "http://127.0.0.1:$PORT/" && { up=1; break; }; done
 [ "$up" = 1 ] || { echo "  server never came up:"; sed -e "s/^/    /" "$TMP/server.log" | tail -12; exit 1; }
 
 [ "$(code /plain.txt)" = 401 ] && ok "no password: 401" || bad "no password: $(code /plain.txt)"

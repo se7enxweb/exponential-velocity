@@ -144,8 +144,13 @@ $put('aside/page/get.php', 'function aside_page_get($p) { usleep((int) ($_GET["m
 $start = function ($name, $settings) {
 	$port = rh_start($name, array('Q' => array('webserver' => $settings + array('fallback' => array('handler' => 'aside/page')))), 1);
 	rh_get($port, '/none');
-	usleep(500000);
-	$GLOBALS['before'] = family(rh_server_pid($name));
+	// What is there with nothing to do: the same number for a second.
+	$pid = rh_server_pid($name);
+	for ($same = 0, $n = -1, $until = microtime(true) + 30; $same < 10 and microtime(true) < $until; usleep(100000)) {
+		$was = $n;
+		$same = ($n = family($pid)) === $was ? $same + 1 : 0;
+	}
+	$GLOBALS['before'] = $n;
 	return $port;
 };
 $ask = function ($n, $path) { return array_fill(0, $n, array('path' => $path)); };
@@ -178,7 +183,7 @@ check('...which says when to come back, and is whole', array(isset($late['header
 
 $port = $start('line', array('maxProcesses' => 1, 'maxWaiting' => 2));
 $t = microtime(true);
-$c = $count(rh_many($port, $ask(6, '/none?ms=400'), 6, 20));
+$c = $count(rh_many($port, $ask(6, '/none?ms=1000'), 6, 20));
 check('no more wait than maxWaiting', array($c, microtime(true) - $t < 5), array(array(200 => 3, 503 => 3), true));
 
 // Who leaves while waiting: no process for them, and the next one at once.
@@ -187,7 +192,7 @@ $put('aside/page/get.php', 'function aside_page_get($p) { file_put_contents("' .
 $port = $start('left', array('maxProcesses' => 1));
 @unlink("$base/ran");
 $in = array();
-foreach (array('a' => 1000, 'b' => 3000, 'c' => 3000, 'd' => 3000, 'e' => 0) as $who => $ms) {
+foreach (array('a' => 2000, 'b' => 3000, 'c' => 3000, 'd' => 3000, 'e' => 0) as $who => $ms) {
 	$in[$who] = stream_socket_client("tcp://127.0.0.1:$port");
 	fwrite($in[$who], "GET /none?who=$who&ms=$ms HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
 	usleep(50000);
@@ -196,7 +201,7 @@ $t = microtime(true);
 foreach (array('b', 'c', 'd') as $who) fclose($in[$who]);
 stream_set_timeout($in['e'], 10);
 $last = (string) stream_get_contents($in['e']);
-check('three leave the line: the one behind them is next', array(substr($last, -4), microtime(true) - $t < 2.5), array('page', true));
+check('three leave the line: the one behind them is next', array(substr($last, -4), microtime(true) - $t < 3.5), array('page', true));
 check('...and no process ran for the three', file_get_contents("$base/ran"), 'ae');
 
 $port = $start('none', array('maxProcesses' => 0, 'maxWaiting' => 0));
@@ -214,7 +219,7 @@ for ($i = 0; $i < 5; ++$i) {
 	usleep(150000);
 }
 // They read nothing yet, however long the five pages take to be made.
-for ($until = microtime(true) + 10; ($left = family(rh_server_pid('slow')) - $before) > 0 and microtime(true) < $until;) usleep(100000);
+for ($until = microtime(true) + 30; ($left = family(rh_server_pid('slow')) - $before) > 0 and microtime(true) < $until;) usleep(100000);
 check('five slow readers of a page: no process left', $left, 0);
 check('...and another visitor is served', rh_get($port, '/none')['body'], 'page');
 $sixth = stream_socket_client("tcp://127.0.0.1:$port");

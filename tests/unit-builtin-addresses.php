@@ -118,10 +118,11 @@ check('qbix.json is not affected', ba_ask($any, 'GET', '/.well-known/qbix.json',
 
 // ── A server on a loopback address says once that a proxy may stand before it ──
 $said = 'set Q.dashboard.local to false';
+rh_says('d', $said);
 check('the start says it', substr_count(rh_log('d'), $said), 1);
 check('not when the setting is there', substr_count(rh_log('e'), $said), 0);
 $GLOBALS['rh_extra_args'] = array('--host=0.0.0.0');
-rh_start('f', array('Q' => array('x' => 1)), 1);
+rh_get(rh_start('f', array('Q' => array('x' => 1)), 1), '/');   // answered: the start is over
 check('not when it listens on every address', substr_count(rh_log('f'), $said), 0);
 
 if (getenv('QBIX_BUILTIN_TABLE')) foreach ($table as $k => $t) {

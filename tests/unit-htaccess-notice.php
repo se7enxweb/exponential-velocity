@@ -19,7 +19,7 @@ check('access', $n("AuthType Basic\nRequire valid-user\nDeny from all\nRequire a
 list($base, $root) = rh_setup('htn');
 file_put_contents("$root/index.html", 'ok');
 file_put_contents("$root/.htaccess", $front);
-rh_start('front', array('Q' => array('x' => 1)), 1);
+rh_get(rh_start('front', array('Q' => array('x' => 1)), 1), '/');   // answered: the start is over
 check('no line for a front controller', strpos(rh_log('front'), 'Notice:'), false);
 file_put_contents("$root/.htaccess", $front . "RewriteRule ^private/ - [F]\nRequire all denied\n");
 mkdir("$base/two");
@@ -29,7 +29,7 @@ rh_says('two', 'Notice:', 2);
 $log = rh_log('two');
 check('one line for each site', substr_count($log, 'Notice:'), 2);
 check('the numbers', strpos($log, '/.htaccess has 1 rewrite rule and 1 access rule that are not applied') !== false, true);
-rh_start('set', array('Q' => array('webserver' => array('hosts' => array('a.test' => array('root' => $root,
-	'access' => array('deny' => array(array('dir' => 'private/'))), 'rewrite' => array(array('dir' => '', 'rules' => array()))))))), 1);
+rh_get(rh_start('set', array('Q' => array('webserver' => array('hosts' => array('a.test' => array('root' => $root,
+	'access' => array('deny' => array(array('dir' => 'private/'))), 'rewrite' => array(array('dir' => '', 'rules' => array()))))))), 1), '/');
 check('no line where the settings have such rules', strpos(rh_log('set'), 'Notice:'), false);
 rh_finish();

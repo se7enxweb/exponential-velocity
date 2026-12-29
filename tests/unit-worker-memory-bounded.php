@@ -21,6 +21,7 @@
  *   php tests/unit-worker-memory-bounded.php
  */
 
+require_once __DIR__ . '/fixtures/eventually.php';
 if (!defined('DS')) define('DS', DIRECTORY_SEPARATOR);
 
 $pass = 0;
@@ -235,8 +236,9 @@ list(, $b) = fetch('/index.php?a=probe', $port);
 $p3 = json_decode($b, true);
 check('...which is not itself retired', $p3['pid'] ?? null, $p2['pid'] ?? 'x');
 check('...and the reason is logged',
-	(bool) preg_match('/replaced after \d+ requests: asked by the application: declares request constants/',
-		(string) @file_get_contents("$base/steady.log")), true);
+	eventually(function () use ($base) {
+		return (bool) preg_match('/replaced after \d+ requests: asked by the application: declares request constants/', (string) @file_get_contents("$base/steady.log"));
+	}), true);
 
 // ── A worker past its ceiling is replaced ───────────────────────
 
@@ -265,9 +267,10 @@ check('the server\'s pid file survives its workers being replaced',
 $ownerPid = (int) @file_get_contents("$base/ceiling.pid");
 check('...and still names the parent, not a worker',
 	$ownerPid > 0 and !in_array($ownerPid, $pids, true) and posix_kill($ownerPid, 0), true);
-$log = (string) @file_get_contents("$base/ceiling.log");
 check('...and the replacement is logged with its reason',
-	(bool) preg_match('/worker \d+ replaced after \d+ requests: heap .* MB over the 1 MB ceiling/', $log), true);
+	eventually(function () use ($base) {
+		return (bool) preg_match('/worker \d+ replaced after \d+ requests: heap .* MB over the 1 MB ceiling/', (string) @file_get_contents("$base/ceiling.log"));
+	}), true);
 
 if ($fail) {
 	printf("\n  FAIL - %d of %d case(s)\n", $fail, $pass + $fail);

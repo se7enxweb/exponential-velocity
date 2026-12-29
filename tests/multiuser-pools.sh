@@ -73,7 +73,7 @@ echo "  port=$PORT pa=$UA:$GA pb=$UB:$GB"
 
 ( setsid "$PHP" "$WS/sbin/qbixserver.php" --root="$TMP/default" --port=$PORT --host=127.0.0.1 --workers=2 \
     --config="$TMP/pools.json" >"$TMP/server.log" 2>&1 </dev/null & )
-for _ in $(seq 1 40); do sleep 0.3; curl -s -o /dev/null --max-time 1 "http://127.0.0.1:$PORT/" && break; done
+for _ in $(seq 1 200); do sleep 0.3; curl -s -o /dev/null --max-time 1 "http://127.0.0.1:$PORT/" && break; done
 
 grep -q "Pool pa: 2 workers as $UA:$GA" "$TMP/server.log" && ok "start-up names pool pa and its user" || bad "pool pa not announced: $(grep -i pool "$TMP/server.log" | head -3)"
 r=$(get a.test /who.php); [[ "$r" == "$UA:$GA "* ]] && ok "a.test runs as $UA:$GA" || bad "a.test ran as: $r"
@@ -94,7 +94,7 @@ users=$(for k in $kids; do ps -o user= -p "$k"; done | sort | uniq -c | tr -s ' 
 echo "  worker users: $users"
 [[ "$users" != *root* ]] && ok "no worker runs as root" || bad "a worker runs as root: $users"
 [[ "$users" == *"$UB"* ]] && ok "pool pb's workers exist as $UB" || bad "no $UB worker: $users"
-pkill -f "qbixserver.php.*--port=$PORT"; sleep 1
+pkill -f "qbixserver.php.*--port=$PORT"; for _ in $(seq 1 150); do pgrep -f "qbixserver.php.*--port=$PORT" >/dev/null || break; sleep 0.2; done
 
 # Fork per request with pools: every request in a fresh worker of its pool's user, nothing kept from the one before
 # (what PHP-FPM gives an application that is not written for persistent workers).
@@ -108,12 +108,12 @@ cp "$TMP/a/count.php" "$TMP/b/count.php"; chmod a+r "$TMP/a/count.php" "$TMP/b/c
 sed 's/"user": "'"$UA"'",/"user": "'"$UA"'", "forkPerRequest": true,/' "$TMP/pools.json" > "$TMP/pools-fpr.json"
 ( setsid "$PHP" "$WS/sbin/qbixserver.php" --root="$TMP/default" --port=$PORT --host=127.0.0.1 --workers=2 \
     --config="$TMP/pools-fpr.json" >"$TMP/server-fpr.log" 2>&1 </dev/null & )
-for _ in $(seq 1 40); do sleep 0.3; curl -s -o /dev/null --max-time 1 "http://127.0.0.1:$PORT/" && break; done
+for _ in $(seq 1 200); do sleep 0.3; curl -s -o /dev/null --max-time 1 "http://127.0.0.1:$PORT/" && break; done
 r1=$(get a.test /count.php); r2=$(get a.test /count.php); r3=$(get a.test /count.php)
 [ "$r3" = "defined 1 $UA" ] && ok "fork per request: a.test starts fresh every time, as $UA" || bad "fork per request a.test: $r1 | $r2 | $r3"
 r=$(get b.test /count.php); r=$(get b.test /count.php)
 [ "$r" = "defined 1 $UB" ] && ok "fork per request: b.test starts fresh every time, as $UB" || bad "fork per request b.test: $r"
-pkill -f "qbixserver.php.*--port=$PORT"; sleep 1
+pkill -f "qbixserver.php.*--port=$PORT"; for _ in $(seq 1 150); do pgrep -f "qbixserver.php.*--port=$PORT" >/dev/null || break; sleep 0.2; done
 
 # Refusals at start.
 bad_cfg() {  # bad_cfg <label> <json> <expected message part>

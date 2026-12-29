@@ -70,22 +70,24 @@ $parent = rh_server_pid('limit');
 $r = rh_get($port, '/cgi-stubborn.php', 12);
 check('a script past the limit is answered 504', $r['status'], 504);
 check('...at the limit, not later', $r['ms'] >= 1900 && $r['ms'] < 3500 ? 'in time' : $r['ms'], 'in time');
-usleep(2500000);
 $pids = array((int) @file_get_contents("$base/script.pid"), (int) @file_get_contents("$base/child.pid"));
 check('the script and its program had started', $pids[0] > 0 && $pids[1] > 0, true);
-check('the script has ended', $alive($pids[0]), false);
-check('the program it started has ended', $alive($pids[1]), false);
+foreach (array('the script', 'the program it started') as $i => $who) {
+	check("$who has ended", eventually(function () use ($alive, $pids, $i) { return $alive($pids[$i]); }, false), false);
+}
 foreach ($pids as $p) if ($p > 0 and $alive($p)) posix_kill($p, 9);
 $r = rh_get($port, '/cgi-tidy.php', 12);
-usleep(1500000);
-check('SIGTERM comes first, so a script can tidy up', $r['status'] . @file_get_contents("$base/tidied"), "504yes\n");
-check('no zombie stays', in_array('Z', rh_children($parent), true), false);
-$left = 0;
-foreach (glob('/proc/[0-9]*/cmdline') as $f) {
-	if ((int) substr($f, 6) !== $parent and strpos((string) @file_get_contents($f), "$base/limit.json") !== false
-		and posix_getpgid((int) substr($f, 6)) === (int) substr($f, 6)) ++$left;
-}
-check('nor a process forked for a request', $left, 0);
+check('SIGTERM comes first, so a script can tidy up', $r['status'] . eventually(function () use ($base) { return @file_get_contents("$base/tidied"); }, "yes\n"), "504yes\n");
+check('no zombie stays', eventually(function () use ($parent) { return in_array('Z', rh_children($parent), true); }, false), false);
+$left = function () use ($base, $parent) {
+	$n = 0;
+	foreach (glob('/proc/[0-9]*/cmdline') as $f) {
+		if ((int) substr($f, 6) !== $parent and strpos((string) @file_get_contents($f), "$base/limit.json") !== false
+			and posix_getpgid((int) substr($f, 6)) === (int) substr($f, 6)) ++$n;
+	}
+	return $n;
+};
+check('nor a process forked for a request', eventually($left, 0), 0);
 
 // ── Beside each other ──
 $port = rh_start('beside', $config(), 2);

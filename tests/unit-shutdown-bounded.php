@@ -28,6 +28,7 @@
  *
  *   php tests/unit-shutdown-bounded.php
  */
+require_once __DIR__ . '/fixtures/eventually.php';
 if (!defined('DS')) define('DS', DIRECTORY_SEPARATOR);
 
 $pass = 0;
@@ -173,7 +174,7 @@ function startServer($base, $root, $name, array $q, $workers = 2)
 	// Its own session, as a supervisor starts it; its pid is the server's.
 	$pid = (int) shell_exec('cd ' . escapeshellarg($dir) . ' && exec setsid ' . $cmd
 		. ' > ' . escapeshellarg($log) . ' 2>&1 < /dev/null & echo $!');
-	for ($i = 0; $i < 80; ++$i) {
+	for ($i = 0; $i < 240; ++$i) {
 		if (listening($port)) break;
 		usleep(250000);
 	}
@@ -204,7 +205,7 @@ if ($s) {
 	$cleanup = array_merge($cleanup, array($pid), $family);
 	check('[kill] it has a zygote and workers', count($family) >= 2, true);
 	posix_kill($pid, SIGKILL);
-	usleep(300000);
+	waitGone(array($pid), 30);
 	check('[kill] no process listens on the port once the server is killed', listening($port), false);
 	list($st) = req($port, '/fast.php', 2);
 	check('[kill] ...and no request is answered', $st, 0);
@@ -237,8 +238,9 @@ if (!$apcu) {
 		check('[timeout] a worker that ignores SIGTERM is answered 504 too', $st, 504);
 		$deaf = (int) @file_get_contents($root . DS . 'deaf.pid');
 		check('[timeout] ...and killed after requestTimeoutGrace', waitGone(array($deaf), 5), array());
-		check('[timeout] ...which the log says', (bool) preg_match('/worker \d+ did not end [\d.]+s after SIGTERM; SIGKILL/',
-			(string) @file_get_contents($log)), true);
+		check('[timeout] ...which the log says', eventually(function () use ($log) {
+			return (bool) preg_match('/worker \d+ did not end [\d.]+s after SIGTERM; SIGKILL/', (string) @file_get_contents($log));
+		}), true);
 		list($st) = req($port, '/fast.php', 5);
 		check('[timeout] the pool still answers', $st, 200);
 		$cleanup = array_merge($cleanup, descendants($pid));
@@ -261,7 +263,7 @@ if (!$apcu) {
 		// A worker takes the lock and keeps it; deaf to SIGTERM, so the
 		// pool's shutdown has to kill it, as a timeout used to.
 		$holdConn = fire($port, '/hold.php?deaf=1');
-		for ($i = 0; $i < 40 and !is_file($root . DS . 'hold.pid'); ++$i) usleep(100000);
+		eventually(function () use ($root) { return (int) @file_get_contents($root . DS . 'hold.pid') > 0; });
 		usleep(300000);
 		$holder = (int) @file_get_contents($root . DS . 'hold.pid');
 		$cleanup[] = $holder;
@@ -274,8 +276,7 @@ if (!$apcu) {
 		posix_kill($pid, SIGTERM);
 		usleep(200000);
 		if ($late) fwrite($late, "GET /fast.php HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
-		usleep(700000);
-		$wchan = trim((string) @file_get_contents("/proc/$pid/wchan"));
+		$wchan = eventually(function () use ($pid) { return trim((string) @file_get_contents("/proc/$pid/wchan")); }, 'futex_do_wait', $limit - 1);
 		check('[deadline] the server is blocked in the kernel on the lock', $wchan, 'futex_do_wait');
 		$left = waitGone(array($pid), $limit + 3);
 		$took = microtime(true) - $t;

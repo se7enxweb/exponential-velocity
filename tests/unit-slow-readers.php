@@ -244,13 +244,13 @@ $ms = others($port);
 check('clients that leave in the middle hold up nobody', $ms >= 0 and $ms < 1000, true);
 
 $short = rh_start('short', array('Q' => array('webserver' => array(
-	'timeout' => array('send' => 1), 'maxConnections' => 3))), 2);
+	'timeout' => array('send' => 2), 'maxConnections' => 3))), 2);
 // Three times the limit in all, but never without reading for that long.
 $c = slowClient($short);
 fwrite($c, request('/index.php?n=1024'));
 $raw = '';
 stream_set_blocking($c, false);
-for ($i = 0; $i < 12; ++$i) {
+for ($i = 0; $i < 20; ++$i) {
 	usleep(300000);
 	for ($k = 0; $k < 20; ++$k) $raw .= fread($c, 4096);
 }
@@ -267,11 +267,11 @@ $c = stream_socket_client("tcp://127.0.0.1:$short");
 stream_set_timeout($c, 3);
 check('connections with an answer on its way count as open', substr((string) fgets($c), 0, 12), 'HTTP/1.1 503');
 fclose($c);
-usleep(3000000);
+rh_says('short', 'took nothing for 2s', 3);
 $ms = others($short);
 check('a client that takes nothing is let go after Q.webserver.timeout.send', $ms >= 0 and $ms < 1000, true);
 check('...and does not have its whole answer', strlen(rest($held[0])) < 3072 * 1024, true);
-check('...which the server says', (bool) strpos(rh_log('short'), 'took nothing for 1s'), true);
+check('...which the server says', (bool) strpos(rh_log('short'), 'took nothing for 2s'), true);
 
 // ── The server is stopped ───────────────────────────────────────
 

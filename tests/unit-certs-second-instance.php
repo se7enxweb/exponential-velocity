@@ -142,7 +142,7 @@ if (!$probe) {
 	// A pid file taken over by another server is not removed by the one
 	// that wrote it first when that one stops.
 	$C = $start('c', '127.0.0.2', rh_free_port(), $https("$base/b.pem", "$base/b.key"));
-	check('a server writes its pid file', (int) trim((string) @file_get_contents("$base/c.pid")), rh_server_pid('c'));
+	check('a server writes its pid file', eventually(function () use ($base) { return (int) @file_get_contents("$base/c.pid"); }, rh_server_pid('c')), rh_server_pid('c'));
 	file_put_contents("$base/c.pid", $pidA);   // another server owns it now
 	rh_stop($C);
 	check('...and on stopping leaves it alone once another server owns it', (int) trim((string) @file_get_contents("$base/c.pid")), $pidA);

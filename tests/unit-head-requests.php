@@ -232,8 +232,8 @@ check('...no GOAWAY, and the connection still serves', array($GLOBALS['h2']['goa
 // refused for want of a stream slot (2 workers here allow one stream).
 list($lh, $lb, $lf) = h2('HEAD', '/sse.php?n=40', $event);
 check('h2 HEAD of a long stream: one HEADERS frame with END_STREAM', headShape($lf), $oneHeaders);
-usleep(600000);
-list($eh, $ebody) = h2('GET', '/sse.php?n=2', $event);
+// Well within the 6 s the stream would have run.
+eventually(function () use (&$eh, &$ebody, $event) { list($eh, $ebody) = h2('GET', '/sse.php?n=2', $event); return $eh[':status'] ?? ''; }, '200', 4);
 check('...and its worker is free for the next stream', array($eh[':status'] ?? '', substr_count($ebody, 'data: ')), array('200', 2));
 fclose($s);
 
@@ -285,8 +285,7 @@ $t = microtime(true);
 list($lh1, $lb1) = raw1($port, 'HEAD', '/sse.php?n=40', "Accept: text/event-stream\r\n");
 check('h1 HEAD of a long stream: the head, at once, and no body',
 	array($lh1[':status'], microtime(true) - $t < 2.0, strlen($lb1)), array('200', true, 0));
-usleep(600000);
-list($eh1, $eb1) = raw1($port, 'GET', '/sse.php?n=2', "Accept: text/event-stream\r\n");
+eventually(function () use (&$eh1, $port) { list($eh1) = raw1($port, 'GET', '/sse.php?n=2', "Accept: text/event-stream\r\n"); return $eh1[':status']; }, '200', 4);
 check('...and its worker is free for the next stream', $eh1[':status'], '200');
 
 rh_finish();

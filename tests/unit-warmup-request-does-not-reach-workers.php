@@ -90,9 +90,8 @@ foreach (array('persistent' => array(), 'fork-per-request' => array('forkPerRequ
 	$state = array();
 	for ($i = 1; $i <= $n; ++$i) {
 		$r = rh_get($port, '/page.php?id=' . $i);
-		usleep(300000);
 		$j = json_decode($r['body'], true);
-		$own = substr_count((string) @file_get_contents($marker), "request shutdown $i\n");
+		$own = eventually(function () use ($marker, $i) { return substr_count((string) @file_get_contents($marker), "request shutdown $i\n"); }, 1);
 		$state[] = sprintf('status=%d header=%s listed=%s error=%s exception=%s session=%s savePath=%s env=%s output=%s own=%d',
 			$r['status'], isset($r['headers']['x-warmup']) ? 'yes' : 'no',
 			!empty($j['warmHeaderListed']) ? 'yes' : 'no',

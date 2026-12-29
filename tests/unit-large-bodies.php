@@ -116,8 +116,7 @@ for ($i = 0; $i < 6; ++$i) {
 	for ($n = 0; $n < 10; ++$n) fwrite($c, str_repeat('y', $MB));
 	fclose($c);
 }
-usleep(300000);
-$r = together($port, array($bodies[0], $bodies[1]));
+eventually(function () use (&$r, $port, $bodies) { $r = together($port, array($bodies[0], $bodies[1])); return array($r[0][0], $r[1][0]); }, array(200, 200), 5);
 check('D. after six cut connections there is room', array($r[0][0], $r[1][0]), array(200, 200));
 
 // ── E, F ────────────────────────────────────────────────────────
@@ -178,8 +177,7 @@ $r = together($port, array(str_repeat('z', $most)));
 check('F. the share is back, all of it', $r[0][0], 200);
 foreach (hold($port, 3, 6 * $MB, 5 * $MB) as $c) fclose($c);
 unset($c);
-usleep(300000);
-$r = together($port, array(str_repeat('z', $most)));
+eventually(function () use (&$r, $port, $most) { $r = together($port, array(str_repeat('z', $most))); return $r[0][0]; }, 200, 5);   // the bodies would have had 10 s
 check('F. and after clients that went away', $r[0][0], 200);
 // Slow but steady is fine: 3 MB in about 4 s.
 $c = stream_socket_client("tcp://127.0.0.1:$port", $en, $es, 5);

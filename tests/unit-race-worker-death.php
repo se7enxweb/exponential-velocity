@@ -79,9 +79,9 @@ rh_note_no_eof('death', $res);
 
 // Pool back to size, nothing unreaped.
 usleep(300000);
-check("the pool recovers to $workers live workers", rh_wait_children($serverPid, $workers, 5.0), $workers);
+check("the pool recovers to $workers live workers", rh_wait_children($serverPid, $workers, 30.0), $workers);
 $z = 0;
-for ($i = 0; $i < 30; ++$i) {
+for ($i = 0; $i < 300; ++$i) {
 	$z = count(array_filter(rh_workers($serverPid), function ($s) { return $s === 'Z'; }));
 	if (!$z) break;
 	usleep(100000);

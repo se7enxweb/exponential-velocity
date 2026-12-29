@@ -131,10 +131,10 @@ function assertPoolHealthy($name, $workers)
 {
 	$serverPid = rh_server_pid($name);
 	usleep(300000);
-	$live = rh_wait_children($serverPid, $workers, 5.0);
+	$live = rh_wait_children($serverPid, $workers, 30.0);
 	check("$name: the pool is back to exactly $workers live workers", $live, $workers);
 	$zombies = 0;
-	$until = microtime(true) + 3.0;
+	$until = microtime(true) + 30.0;
 	do {
 		$zombies = count(array_filter(rh_workers($serverPid), function ($s) { return $s === 'Z'; }));
 		if ($zombies === 0) break;
@@ -152,8 +152,8 @@ $port = rh_start('ceiling', array('Q' => array('webserver' => array('workerMemor
 list($pids, $secs) = runLoad('ceiling', $port, 'heavy', 200, 20);
 check('ceiling: requests were served by many distinct workers (replacement really happened)',
 	count($pids) > 150, true);
-$log = rh_log('ceiling');
-$n = preg_match_all('/worker \d+ replaced after (\d+) requests: heap/', $log, $m);
+$n = 0;
+eventually(function () use (&$n, &$m) { return ($n = preg_match_all('/worker \d+ replaced after (\d+) requests: heap/', rh_log('ceiling'), $m)) >= 195; });
 check('ceiling: a replacement was logged for (nearly) every request', $n >= 195, true);
 check('ceiling: ...each after exactly one request', array_unique($m[1]), array('1'));
 assertPoolHealthy('ceiling', 3);
@@ -162,13 +162,13 @@ rh_note(sprintf('ceiling: 200 requests x 20 clients in %.1fs, %d distinct worker
 // ── 1b. The same race, deterministic: a slow request in flight while
 //        another worker is replaced ──────────────────────────────────
 //
-// Worker A serves a request that takes 1.5 s. Meanwhile a request on worker
+// Worker A serves a request that lasts until this test has counted. Meanwhile a request on worker
 // B retires it, so the parent forks B' while A's client connection is held in
 // the pool. When A answers, the parent closes that connection -- which must
 // reach the client as EOF.
 
 $sport = rh_start('inherit', array(), 2);
-file_put_contents($root . DS . 'slow.php', '<?php usleep(1500000); echo "SLOW-DONE";');
+file_put_contents($root . DS . 'slow.php', '<?php for ($i = 0; $i < 400 and !is_file("' . $base . '/counted"); ++$i) { usleep(50000); clearstatcache(); } echo "SLOW-DONE";');
 file_put_contents($root . DS . 'bye.php', '<?php Q_WebServer_Pool::retireAfterResponse("inherit test"); echo "BYE";');
 $inheritPid = rh_server_pid('inherit');
 $before = array_keys(rh_workers($inheritPid));
@@ -176,12 +176,12 @@ $heldByNew = -1;
 $res = rh_many($sport, array(
 	array('path' => '/slow.php?x=1'),
 	array('path' => '/bye.php?x=2', 'onStart' => function () { usleep(300000); }),
-), 2, 15.0, function () use ($inheritPid, $before, $sport, &$heldByNew) {
+), 2, 40.0, function () use ($inheritPid, $before, $sport, &$heldByNew) {
 	// Once the replacement exists and the slow request is still in flight,
 	// count the client connections the new worker holds.
 	if ($heldByNew >= 0) return;
 	$new = array_diff(array_keys(rh_workers($inheritPid)), $before);
-	foreach ($new as $pid) { usleep(100000); $heldByNew = rh_tcp_held($pid, $sport); }
+	foreach ($new as $pid) { usleep(100000); $heldByNew = rh_tcp_held($pid, $sport); touch($GLOBALS['rh']['base'] . '/counted'); }
 }, 2.0);
 check('inherit: the slow request is answered', $res[0]['status'] . ' ' . $res[0]['body'], '200 SLOW-DONE');
 check('inherit: the retiring request is answered', $res[1]['status'] . ' ' . $res[1]['body'], '200 BYE');

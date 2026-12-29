@@ -253,7 +253,7 @@ function run_cases($port, $label)
 	@unlink($root . '/shutdown.txt');
 	list($st, $h, $body) = fetch('/index.php?a=shutdown', $port);
 	check("$label: a private-method shutdown function is registered", $st . ' ' . trim($body), '200 registered');
-	for ($i = 0; $i < 20 && !is_file($root . '/shutdown.txt'); ++$i) usleep(100000);
+	for ($i = 0; $i < 300 && !@filesize($root . '/shutdown.txt'); ++$i) { usleep(100000); clearstatcache(); }
 	check("$label: ...and runs at the end of the request", (string) @file_get_contents($root . '/shutdown.txt'), 'shutdown-ran');
 	list($st, $h, $body) = fetch('/index.php', $port);
 	check("$label: ordinary requests still work afterwards", $st . ' ' . trim($body), '200 INDEX');

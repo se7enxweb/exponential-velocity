@@ -181,6 +181,9 @@ $r = rh_get($port, '/plain.php');
 check('a response that does not ask to stream keeps its Content-Length, flush() or not',
 	array($r['status'], $r['headers']['content-length'] ?? '', $r['body']), array(200, '8', "one\ntwo\n"));
 
+/** Whether the log has such a line, now or soon. */
+$logged = function ($line) { return eventually(function () use ($line) { return (bool) preg_match($line, rh_log('h1')); }); };
+
 // ── A client that leaves ends the script ────────────────────────
 $r = h1Read(h1Open($port, '/sse.php?n=40&ms=250&tag=d1'), 2);
 $closed = $r['closedAt'];
@@ -192,7 +195,7 @@ check('...which does not run to the end', logLines('d1', 'end'), array());
 usleep(800000);
 check('...and has stopped', count(logLines('d1', 'sent ')), count($sent));
 check('the server says why the stream ended',
-	(bool) preg_match('#stream on GET /sse\.php\?n=40&ms=250&tag=d1 ended after .*client closed the connection#', rh_log('h1')), true);
+	$logged('#stream on GET /sse\.php\?n=40&ms=250&tag=d1 ended after .*client closed the connection#'), true);
 
 $r = h1Read(h1Open($port, '/sse.php?n=40&ms=250&tag=d2&ign=1'), 2);
 $closed = $r['closedAt'];
@@ -218,7 +221,7 @@ $t = microtime(true);
 $f = rh_get($port, '/fast.php');
 check('a client that does not read holds up no other request',
 	array($f['status'], microtime(true) - $t < 2.0), array(200, true));
-for ($i = 0; $i < 40 and !preg_match('#tag=s1 ended after#', rh_log('h1')); ++$i) usleep(250000);
+for ($i = 0; $i < 120 and !preg_match('#tag=s1 ended after#', rh_log('h1')); ++$i) usleep(250000);
 check('...and is dropped once the stream\'s write buffer is full',
 	(bool) preg_match('#stream on GET /sse\.php\?n=400&ms=5&pad=65536&tag=s1 ended after .*client gone#', rh_log('h1')), true);
 check('...which ends the script too', logLines('s1', 'end'), array());
@@ -230,9 +233,9 @@ $last = end($r['times']) ?: 0;
 check('a stream runs past requestTimeout (3 s)', $last > 3.5, true);
 check('...and ends at streamTimeout (6 s)', $r['elapsed'] > 5.5 and $r['elapsed'] < 9.0, true);
 check('...cleanly, with the last chunk', substr($r['body'], -5), "0\r\n\r\n");
-usleep(500000);   // the client sees the end a moment before the server logs it
+// The client sees the end a moment before the server logs it.
 check('...and the kill is logged against streamTimeout',
-	(bool) preg_match('#worker \d+ killed after [\d.]+s on GET /sse\.php\?n=60&ms=250&tag=t1 \(streamTimeout 6s\)#', rh_log('h1')), true);
+	$logged('#worker \d+ killed after [\d.]+s on GET /sse\.php\?n=60&ms=250&tag=t1 \(streamTimeout 6s\)#'), true);
 
 $r = h1Read(h1Open($port, '/sse.php?n=2&ms=10&wait=4000&tag=t2', array('Accept' => 'text/event-stream')), 0, 12.0);
 check('a request for an event stream is not killed at requestTimeout before its first event',
@@ -260,7 +263,7 @@ foreach (array('c1', 'c2') as $t) {
 	$s = h1Open($port, "/sse.php?n=40&ms=200&tag=$t", array('Accept' => 'text/event-stream'));
 	$held[] = $s;
 }
-usleep(1000000);
+eventually(function () { return count(logLines('c1', 'start')) + count(logLines('c2', 'start')); }, 2, 6);   // they run for 8 s
 $r = rh_get($port, '/sse.php?n=2&ms=10&tag=c3', 10.0, 'GET', '', array('Accept' => 'text/event-stream'));
 check('past maxStreams an event stream is refused with 503', $r['status'], 503);
 check('...and Retry-After', $r['headers']['retry-after'] ?? '', '5');

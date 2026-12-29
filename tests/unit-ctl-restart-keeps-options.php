@@ -162,7 +162,7 @@ $cmd = 'cd ' . escapeshellarg("$base/site") . ' && QBIX_RESTART_PROBE=byhand exe
 	. escapeshellarg(realpath(__DIR__ . '/../sbin/qbixserver.php')) . " --root=web --host=127.0.0.1 --port=$port2 --workers=1 --distribution=none --conf-dir=none"
 	. ' --keep-globals=qbixByHand > ' . escapeshellarg("$base/log/byhand.log") . ' 2>&1 < /dev/null &';
 exec("($cmd)");
-for ($i = 0; $i < 80 and get($port2) === false; ++$i) usleep(250000);
+for ($i = 0; $i < 240 and get($port2) === false; ++$i) usleep(250000);
 check('a server started by hand, relative root, no pid file, answers', get($port2), 'probe=byhand ini=11');
 $found = Q_WebServer_Ctl::discoverServer(array('port' => (string) $port2));
 $pidH = $found['pid'] ?? 0;

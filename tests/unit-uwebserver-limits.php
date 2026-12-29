@@ -12,6 +12,7 @@
  *
  *   php tests/unit-uwebserver-limits.php
  */
+require_once __DIR__ . '/fixtures/eventually.php';
 require __DIR__ . '/uwebserver-helpers.php';
 
 $bin = uw_build();
@@ -137,8 +138,7 @@ check('six connections held open, each answered', count($held), 6);
 $t = closed_after($port, '', 3);
 check('--max-connections=6: a seventh connection is closed at once', $t < 1 ? true : sprintf('closed after %.2f s', $t), true);
 foreach ($held as $h) fclose($h);
-usleep(300000);
-check('...and once they are gone, it serves again', uw_get($port, '/')[0], 200);
+check('...and once they are gone, it serves again', eventually(function () use ($port) { return uw_get($port, '/')[0]; }, 200, 10), 200);
 uw_stop($srv);
 
 // A TLS handshake that never finishes.
@@ -183,10 +183,9 @@ $cpu0 = cpu_seconds($spid);
 sleep(2);
 $cpu = cpu_seconds($spid) - $cpu0;
 check('with its descriptors used up, it pauses accepting (under 0.3 s CPU in 2 s)', $cpu !== null && $cpu < 0.3);
-check('...and says so in its log', strpos((string) @file_get_contents("$d/fd.log"), 'pausing for a second') !== false);
+check('...and says so in its log', eventually(function () use ($d) { return strpos((string) @file_get_contents("$d/fd.log"), 'pausing for a second') !== false; }));
 foreach ($held as $h) fclose($h);
-sleep(2);
-check('...and serves again once descriptors are free', uw_get($port, '/')[0], 200);
+check('...and serves again once descriptors are free', eventually(function () use ($port) { return uw_get($port, '/')[0]; }, 200), 200);
 posix_kill($spid, 15);
 proc_close($p);
 
@@ -199,7 +198,7 @@ $t = microtime(true);
 // exit code only to the first call after the process ended, so asking again
 // for it below would read -1.
 $st = proc_get_status($srv['proc']);
-while (microtime(true) - $t < 6 && $st['running']) {
+while (microtime(true) - $t < 30 && $st['running']) {
 	foreach (array_filter(array_map('intval', preg_split('/\s+/', trim((string) @file_get_contents("/proc/{$srv['pid']}/task/{$srv['pid']}/children"))))) as $k) { posix_kill($k, 9); $killed++; }
 	usleep(50000);
 	$st = proc_get_status($srv['proc']);

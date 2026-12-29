@@ -97,7 +97,7 @@ printf "TOP SECRET FILE\n" > "$TMP/secret.txt"
 ( setsid "$PHP" "$WS/sbin/qbixserver.php" --root="$TMP/site" --port=$SRV --host=127.0.0.1 --workers=2 \
     --config="$TMP/site.json" >"$TMP/server.log" 2>&1 </dev/null & )
 for p in $SRV $NODE; do
-    for _ in $(seq 1 40); do sleep 0.3; curl -s -o /dev/null --max-time 1 "http://127.0.0.1:$p/" && break; done
+    for _ in $(seq 1 200); do sleep 0.3; curl -s -o /dev/null --max-time 1 "http://127.0.0.1:$p/" && break; done
 done
 H=(-H 'Host: site.test')
 U="http://127.0.0.1:$SRV"
@@ -163,7 +163,8 @@ CT="$TMP/ctl"; mkdir -p "$CT/mods-available"
     && ok "qbixctl mod:enable node installs the shipped module and links it" || bad "mod:enable: $(cat "$TMP/ctl.out")"
 "$PHP" "$WS/sbin/qbixctl.php" mod:disable node --conf-dir="$CT" >/dev/null 2>&1
 [ ! -e "$CT/mods-enabled/node.conf" ] && [ -f "$CT/mods-available/node.conf" ] && ok "qbixctl mod:disable node removes the link only" || bad "mod:disable"
-kill "$NODE_PID" 2>/dev/null; wait "$NODE_PID" 2>/dev/null; NODE_PID=
+pkill -P "$NODE_PID" 2>/dev/null; kill "$NODE_PID" 2>/dev/null; wait "$NODE_PID" 2>/dev/null; NODE_PID=
+for _ in $(seq 1 100); do curl -s -o /dev/null --max-time 1 "http://127.0.0.1:$NODE/"; [ $? = 7 ] && break; sleep 0.2; done
 t0=$(date +%s%N)
 r=$(curl -s --max-time 5 "${H[@]}" "$U/react/ok.php")
 ms=$(( ($(date +%s%N) - t0) / 1000000 ))

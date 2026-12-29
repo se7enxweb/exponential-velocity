@@ -72,7 +72,7 @@ rh_get($port, '/?boom=sleep', 8, 'GET', '', array(
 
 // The reaper and the flush are asynchronous; wait for the lines to land.
 $log = '';
-for ($t = microtime(true); microtime(true) - $t < 10; usleep(200000)) {
+for ($t = microtime(true); microtime(true) - $t < 30; usleep(200000)) {
 	$log = (string) @file_get_contents($accessLog);
 	if (strpos($log, $UA_502) !== false and strpos($log, $UA_504) !== false) break;
 }

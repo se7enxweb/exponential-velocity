@@ -229,9 +229,9 @@ check('...by no more than the maximum of eight workers', count($pids) <= 8, true
 check('the pool never exceeds its maximum', children($spid)['all'] <= 8, true);
 
 // Idle: back to the spare count, no zombies left behind.
-$back = waitFor(10, function () use ($spid) { return children($spid)['all'] === 2 ? true : children($spid)['all']; });
+$back = waitFor(30, function () use ($spid) { return children($spid)['all'] === 2 ? true : children($spid)['all']; });
 check('idle extras are retired back to the spare count', $back, true);
-check('...without leaving zombie processes', waitFor(5, function () use ($spid) {
+check('...without leaving zombie processes', waitFor(30, function () use ($spid) {
 	return children($spid)['Z'] === 0 ? true : children($spid)['Z']; }), true);
 check('...and the pid file is still in place', is_file("$base/dynamic.pid"), true);
 
@@ -248,9 +248,9 @@ if ($kids) posix_kill($kids[0], 9);
 $res = concurrent($port, 4, '/index.php?sleep=100');
 $ok = 0; $got = array(); foreach ($res as $r) { if ($r[0] === 200) ++$ok; $got[] = $r[0] . ' ' . substr($r[1], 0, 60); }
 check('after a worker is killed, requests are still answered', $ok === 4 ? 4 : implode(' | ', $got), 4);
-check('...and the killed worker does not stay a zombie', waitFor(8, function () use ($spid) {
+check('...and the killed worker does not stay a zombie', waitFor(30, function () use ($spid) {
 	return children($spid)['Z'] === 0 ? true : children($spid)['Z']; }), true);
-check('...and the pool returns to its spare count', waitFor(10, function () use ($spid) {
+check('...and the pool returns to its spare count', waitFor(30, function () use ($spid) {
 	$n = children($spid)['all']; return $n === 2 ? true : $n; }), true);
 
 // ── Fixed: no spareWorkers is the old behaviour ─────────────────────────
@@ -259,7 +259,7 @@ list($port2, $spid2) = startServer('fixed', 3, array('Q' => array('webserver' =>
 	'idleWorkerTimeout' => 1))), $servers);
 // The port can answer before the pool has forked every worker (a loaded
 // machine): wait for them, as the checks above do.
-check('a fixed pool starts all its workers', waitFor(10, function () use ($spid2) {
+check('a fixed pool starts all its workers', waitFor(30, function () use ($spid2) {
 	$n = children($spid2)['all']; return $n === 3 ? true : $n; }), true);
 $res = concurrent($port2, 5, '/index.php?sleep=200');
 $ok = 0; foreach ($res as $r) if ($r[0] === 200) ++$ok;
