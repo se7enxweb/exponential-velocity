@@ -4835,6 +4835,154 @@ class Q_WebServer
 	}
 
 	/**
+	 * Do something with the application's code in the server's own process,
+	 * where there is no fork. An exit() in it would end the server: the files
+	 * loaded meanwhile get the source transform, also with
+	 * Q.compat.skipSourceCodeTransform. Where there is fork, just do it.
+	 * @method transformed
+	 * @static
+	 * @param {callable} $work
+	 * @return {mixed} what $work returns
+	 */
+	static function transformed($work)
+	{
+		if (self::canFork()) return $work();
+		if (!class_exists('Q_WebServer_Compat', false)) require_once __DIR__ . '/WebServer/Compat.php';
+		$skip = Q_Config::get('Q', 'compat', 'skipSourceCodeTransform', null);
+		Q_Config::set('Q', 'compat', 'skipSourceCodeTransform', false);
+		Q_WebServer_Compat::init();
+		Q_WebServer_Compat::enter();
+		try {
+			return $work();
+		} finally {
+			Q_WebServer_Compat::shutdown();
+			Q_Config::set('Q', 'compat', 'skipSourceCodeTransform', $skip);
+		}
+	}
+
+	/**
+	 * Run the handlers of a page, each of which may be missing: validate, the
+	 * one for the method, response.
+	 *
+	 * validate comes before every method, and refuses by an exit(), an
+	 * exception, a status of 300 or more, or by returning false: then neither
+	 * of the others runs. An exit() in one of the others ends the page there.
+	 * What is printed and the status set by then are the answer.
+	 * @method runHandlers
+	 * @static
+	 * @private
+	 * @param {string} $page "module/action"
+	 * @param {string} $method
+	 * @param {array} $routed
+	 * @return {integer} the status, where no handler has set one
+	 * @throws {LogicException} when a handler's file does not have its function
+	 */
+	private static function runHandlers($page, $method, $routed)
+	{
+		// What Q::event() takes for a name; part of it may come from the address.
+		if (preg_match('/[^a-zA-Z0-9_\-\/]/', $page)) return self::refuseMethod(function () { return false; });
+		$has = function ($what) use ($page) { return self::pageHandler($page, $what); };
+		$verb = strtolower($method);
+		// The method comes from the visitor, and is not the name of another handler.
+		$known = preg_match('/^[a-z]+$/D', $verb) && $verb !== 'validate' && $verb !== 'response';
+		$level = ob_get_level();
+		@http_response_code(200);
+		self::responseCode(200);
+		if (class_exists('Q_WebServer_State', false)) Q_WebServer_State::setCode(200);
+		$status = function () {
+			$code = self::responseCode();
+			return $code !== 200 ? (int) $code : (int) (http_response_code() ?: 200);
+		};
+		try {
+			// Without a handler only what is attached to the event: a function of
+			// that name, if there is one, is another page's.
+			$ok = Q::event("$page/validate", $routed, !$has('validate'));
+			if ($status() >= 300) return 200;   // the one set is taken
+			// The Platform does not look at what a validate returns.
+			if ($ok === false and method_exists('Q', 'handlerName')) {
+				if (!ob_get_length()) echo self::renderErrorPage(403);
+				return 403;
+			}
+			$ran = $known && $has($verb);
+			if ($ran) Q::event("$page/$verb", $routed);
+			elseif ($method !== 'GET') return self::refuseMethod($has);
+			$last = $has('response');
+			Q::event("$page/response", $routed, !$last);
+			// Nobody has made this page: say so, not an empty one.
+			if (!$ran and !$last and !ob_get_length() and $status() === 200) return self::refuseMethod($has);
+		} catch (\Q_WebServer_ExitSignal $e) {
+			while (ob_get_level() > $level) ob_end_flush();
+		}
+		return 200;
+	}
+
+	/**
+	 * Whether a page has this handler, which is loaded then.
+	 *
+	 * "user-list" and "user_list" have functions of the same name. A page runs
+	 * those of its own files only, or it would run another's get without that
+	 * one's validate.
+	 * @throws {LogicException} when the file does not have its function
+	 */
+	private static function pageHandler($page, $what)
+	{
+		if (!self::canFork() and !self::isBelowHandlers("$page/$what")) return false;
+		$there = Q::canHandle("$page/$what");
+		if (!method_exists('Q', 'handlerName')) {
+			// --app mode: Q is the Platform's, which finds its handlers on the include path.
+			if (!$there and stream_resolve_include_path("handlers/$page/$what.php") !== false) {
+				throw new \LogicException("handlers/$page/$what.php does not define its function");
+			}
+			return $there;
+		}
+		$name = Q::handlerName("$page/$what");
+		$file = str_replace('/', DS, "handlers/$page/$what.php");
+		foreach (Q::$paths as $base) {
+			if (!is_file($base . DS . $file)) continue;
+			if (!$there) throw new \LogicException("handlers/$page/$what.php does not define the function $name()");
+			break;
+		}
+		if (!$there) return false;
+		$from = str_replace('/', DS, (string) (new \ReflectionFunction($name))->getFileName());
+		foreach (Q::$paths as $base) {
+			// Defined by the application in some other way: not a file of handlers/.
+			$dir = (realpath($base . DS . 'handlers') ?: $base . DS . 'handlers') . DS;
+			if (strncasecmp($from, $dir, strlen($dir)) !== 0) continue;
+			$own = realpath($base . DS . $file);
+			return $own !== false and strcasecmp($own, $from) === 0;
+		}
+		return true;
+	}
+
+	/**
+	 * Whether a handler's file lies in handlers/, all links resolved: asked
+	 * before the server's own process loads one the address names.
+	 */
+	private static function isBelowHandlers($name)
+	{
+		foreach (property_exists('Q', 'paths') ? Q::$paths : explode(PATH_SEPARATOR, get_include_path()) as $base) {
+			$dir = $base . DS . 'handlers';
+			$file = realpath($dir . DS . str_replace('/', DS, $name) . '.php');
+			if ($file === false) continue;
+			$dir = realpath($dir) . DS;
+			return strncasecmp($file, $dir, strlen($dir)) === 0;
+		}
+		return true;   // no file of that name
+	}
+
+	/** No handler for the method: 405 when the page has another, else there is no such page. */
+	private static function refuseMethod($has)
+	{
+		foreach (array('get', 'post', 'put', 'delete', 'patch', 'response') as $what) {
+			if (!$has($what)) continue;
+			echo 'Method Not Allowed';
+			return 405;
+		}
+		echo self::renderErrorPage(404);
+		return 404;
+	}
+
+	/**
 	 * Handle a routed request via Q::event() dispatch pipeline.
 	 * Fires the same events as Qbix Platform's Q_Dispatcher:
 	 *   {module}/{action}/validate → validate input
@@ -4860,7 +5008,6 @@ class Q_WebServer
 		$action = $uri->action;
 		$routed = $uri->toArray();
 		$method = $parsed['method']; // GET, POST, PUT, DELETE (case-sensitive per RFC 9110 §9.1)
-		$methodLower = strtolower($method); // for handler file lookup (handlers/module/action/get.php)
 
 		// Set up superglobals
 		$parsed['_scriptPath'] = ''; // no script — handler-based
@@ -4910,40 +5057,39 @@ class Q_WebServer
 			// ── In the process forked for this request ──
 			self::dropOutputBuffers();
 			ob_start();
-			$status = 200;
-			$headers = array();
-
-			try {
-				// 1. Validate
-				Q::event("$module/$action/validate", $routed, false, true);
-
-				// 2. Method handler (get, post, put, delete)
-				if (Q::canHandle("$module/$action/$methodLower")) {
-					Q::event("$module/$action/$methodLower", $routed);
-				} elseif ($method !== 'GET') {
-					$status = 405;
-					echo 'Method Not Allowed';
+			$sent = false;
+			$send = function ($status, $headers = null) use (&$sent, $client, $parsed) {
+				if ($sent) return;
+				$sent = true;
+				if ($headers === null) {
+					$headers = Q_WebServer::getResponseHeaders();
+					$code = http_response_code();
+					if ($code && $code !== 200) $status = $code;
+					if (Q_WebServer::responseCode() !== 200) $status = Q_WebServer::responseCode();
 				}
-
-				// 3. Response
-				Q::event("$module/$action/response", $routed, false, true);
-
-				$headers = Q_WebServer::getResponseHeaders();
-				$code = http_response_code();
-				if ($code && $code !== 200) $status = $code;
-				if (Q_WebServer::responseCode() !== 200) $status = Q_WebServer::responseCode();
+				$response = array('status' => $status, 'body' => (string) ob_get_clean(), 'headers' => $headers,
+					'_method' => $parsed['method'] ?? 'GET');
+				Q_WebServer_Headers::processResponse($client, $response, $parsed['headers']);
+			};
+			// An exit() that does end the process (no source transform).
+			register_shutdown_function(function () use ($send) {
+				$last = error_get_last();
+				if ($last and ($last['type'] & (E_ERROR | E_PARSE | E_CORE_ERROR | E_COMPILE_ERROR))) return;
+				while (ob_get_level() > 1) ob_end_flush();
+				$send(200);
+			});
+			try {
+				$send(self::runHandlers("$module/$action", $method, $routed));
 			} catch (\Throwable $e) {
-				$status = 500;
+				while (ob_get_level() > 1) ob_end_clean();
 				ob_clean();
-				echo json_encode(array('error' => $e->getMessage()));
-				$headers['Content-Type'] = 'application/json';
+				// As below, where there is no fork.
+				echo json_encode(array('error' => Q_WebServer_ErrorReport::body($e)));
+				Q_WebServer_ErrorReport::log($e, "$module/$action");
+				$send(500, array('Content-Type' => 'application/json'));
+				return 1;
 			}
-
-			$body = ob_get_clean();
-			$_method = $parsed['method'] ?? 'GET';
-			$response = compact('status', 'body', 'headers', '_method');
-			Q_WebServer_Headers::processResponse($client, $response, $parsed['headers']);
-			return $status >= 500 ? 1 : 0;
+			return 0;
 		}
 
 		// In-process, only where there is no fork at all (handleRoute's start).
@@ -4968,18 +5114,14 @@ class Q_WebServer
 		$headers = array();
 
 		try {
-			Q::event("$module/$action/validate", $routed, false, true);
-			if (Q::canHandle("$module/$action/$methodLower")) {
-				Q::event("$module/$action/$methodLower", $routed);
-			} elseif ($method !== 'GET') {
-				$status = 405;
-				echo 'Method Not Allowed';
-			}
-			Q::event("$module/$action/response", $routed, false, true);
-			$headers = Q_WebServer::getResponseHeaders();
-			$code = http_response_code();
-			if ($code && $code !== 200) $status = $code;
-			if (Q_WebServer::responseCode() !== 200) $status = Q_WebServer::responseCode();
+			list($status, $headers) = self::transformed(function () use ($module, $action, $method, $routed) {
+				$status = Q_WebServer::runHandlers("$module/$action", $method, $routed);
+				$headers = Q_WebServer::getResponseHeaders();
+				$code = http_response_code();
+				if ($code && $code !== 200) $status = $code;
+				if (Q_WebServer::responseCode() !== 200) $status = Q_WebServer::responseCode();
+				return array($status, $headers);
+			});
 		} catch (\Throwable $e) {
 			$status = 500;
 			ob_clean();
@@ -4999,7 +5141,9 @@ class Q_WebServer
 		$response = compact('status', 'body', 'headers', '_method');
 		Q_WebServer_Headers::processResponse($client, $response, $parsed['headers']);
 		self::$lastStatus = $status;
-		$response = Q_WebServer_Cache::put($parsed, $response);
+		// The cache is asked before the page, and so before its validate: an
+		// answer that one let through is not for the next visitor.
+		if (!self::isAppEvent("$module/$action/validate")) Q_WebServer_Cache::put($parsed, $response);
 		return false;
 	}
 

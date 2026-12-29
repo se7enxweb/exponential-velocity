@@ -105,11 +105,19 @@ Read these before you upgrade. The first three concern servers that run scripts 
   (`Q.webserver.maxProcesses`, `0` for no limit). Further requests wait, up to 512 of them (`Q.webserver.maxWaiting`)
   and for 10 seconds (`Q.webserver.waitTimeout`); then the answer is 503 with `Retry-After`. Requests for php-cgi wait
   in the same way.
+- **`validate.php` and `response.php` of a page of `Q.routes` or `fallback.handler` always run,** as docs/routing.md
+  says, also without `Q.handlers.preload`. Do you use such pages? Look at what your `validate.php` files check before
+  you upgrade. A `validate.php` that sets a status of 300 or more, or returns `false`, ends the request. The answers of
+  pages with a `validate.php` are not kept in the response cache.
+- **Such a page without any handler is answered 404,** and one without a handler for the method 405.
 - **Handlers of WebSocket events and of a task started in the panel run as the worker user,** as scripts and scheduled
   tasks do, where the server is started as root.
 
 ### Fixed
 
+- **`exit` in a handler of a page ends the page** with what it printed and its status, not with 500, and without fork
+  (Windows) not the server. A handler's file that does not define its function is named in the log, and the message of an
+  exception goes there, not to the visitor.
 - **A client that reads slowly no longer holds up the others.** Over HTTP/1.1 the server waited until such a client had
   taken an answer, once the answer was larger than what its connection takes at once (from a few hundred KB, depending on
   the system). Now the rest waits for that client alone, for scripts' answers, files and the server's own pages, over
