@@ -25,11 +25,14 @@ file_put_contents("$root/cgi-bare.php", '<?php
 http_response_code((int) $_GET["s"]); header("X-Kept: yes"); header("Content-Type: text/plain");
 if (isset($_GET["l"])) header("content-length: " . $_GET["l"]);
 echo str_repeat("x", (int) $_GET["n"]);');
-// Prints now and then; says how far it came.
+// Prints now and then; says how far it came. Without PHP's own buffer: with
+// output_buffering, which php.ini-production sets to 4096 bytes, the 3000 here
+// would leave PHP only at the end, and until then nobody can miss the visitor.
 file_put_contents("$root/cgi-talk.php", '<?php
 $f = "' . $base . '/" . $_GET["id"]; if (isset($_GET["keep"])) ignore_user_abort(true);
 file_put_contents("$f.start", getmypid());
 register_shutdown_function(function () use ($f) { touch("$f.over"); });
+while (ob_get_level()) ob_end_flush();
 for ($i = 0; $i < 30; ++$i) { usleep(100000); echo str_repeat("y", 100); flush(); }
 file_put_contents("$f.end", strlen(file_get_contents("php://input")));');
 
@@ -139,9 +142,6 @@ if ($s = $h2()) {
 		};
 	}
 }
-// php-cgi of PHP 8.0 does not look at whether its output was taken.
-$notices = !preg_match('/^PHP 8\.0\./', (string) shell_exec(escapeshellarg($cgi) . ' -v 2>/dev/null'));
-if (!$notices) rh_note('php-cgi 8.0: a script runs to its end when the visitor left');
 $body = '';
 $n = 0;
 foreach ($leave as $name => $ask) {
@@ -149,10 +149,8 @@ foreach ($leave as $name => $ask) {
 	$go = $ask("/cgi-talk.php?id=$id", $id);
 	check("B. $name: the script had started", $is($id, 'start'), true);
 	$go();
-	if ($notices) {
-		check('B. ...it ends within a second', $is($id, 'over', 1.0), true);
-		check('B. ...before its end', $is($id, 'end', 0.0), false);
-	} else check('B. ...it runs to its end', $is($id, 'end', 6.0), true);
+	check('B. ...it ends within a second', $is($id, 'over', 1.0), true);
+	check('B. ...before its end', $is($id, 'end', 0.0), false);
 
 	$GLOBALS['body'] = str_repeat('b', 900000);
 	$go = $ask("/cgi-talk.php?id={$id}k&keep=1", $id);

@@ -125,8 +125,9 @@ edited down to what a reader actually needs.
 - **Answers to `HEAD` and answers with status 204 or 304 have no body and no wrong length,** also from php-cgi. A script
   that states its own `Content-Length` no longer has it sent twice when it spells the name another way.
 - **A script of `Q.webserver.cgi.patterns` whose visitor has left no longer runs on for nobody.** One that still waits for
-  its turn is dropped, one that runs ends at its next output, unless it called `ignore_user_abort(true)`. With PHP 8.0
-  it runs to its end. A client that closes only its sending side counts as gone too.
+  its turn is dropped, one that runs ends at its next output, unless it called `ignore_user_abort(true)`. With
+  `output_buffering` that is when PHP's buffer is full or is sent. A client that closes only its sending side counts as
+  gone too.
 - **A server at its limit for open files (`ulimit -n`) goes on answering.** It kept a whole processor busy without
   accepting anybody, and the requests it had accepted were not answered. Now it refuses further connections while an
   eighth of the limit is left, with 503 or, over HTTPS, by closing them, and says so in the log.
