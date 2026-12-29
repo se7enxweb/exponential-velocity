@@ -41,8 +41,6 @@ For `GET /api/users`, the server fires three events in order:
 3.  api/users/response   ← post-process, add headers
 ```
 
-Each of the three files may be missing. An `exit` in one of them ends the page there, with what was printed and the status set so far; an uncaught exception is answered 500 and written to the log, and so is a file that does not define its function (`api_users_get` for `handlers/api/users/get.php`). A page without a handler for the method, and without `response.php` for a `GET`, is answered 405, and one without any handler 404.
-
 This is the same pipeline as `Q_Dispatcher` in the full Qbix Platform. Your handlers work identically when you upgrade.
 
 ### Example handlers

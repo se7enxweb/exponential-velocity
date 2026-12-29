@@ -102,14 +102,6 @@ edited down to what a reader actually needs.
   accepting anybody, and the requests it had accepted were not answered. Now it refuses further connections while an
   eighth of the limit is left, with 503 or, over HTTPS, by closing them, and says so in the log.
 - **`Q.webserver.maxConnections` holds for new HTTPS connections too.**
-- **`validate.php` and `response.php` of a page of `Q.routes` or `fallback.handler` always run,** as docs/routing.md
-  says. Until now they only did with `Q.handlers.preload` on; without it they were skipped without a word, and a page
-  with nothing but `response.php` was empty. **Do you use `Q.routes`? Then look at what your `validate.php` files check:
-  from this version on they refuse what they were written to refuse.**
-- **`exit` in such a handler ends the page** with what it printed and its status. It was answered 500.
-- **An address no handler is there for is answered 404,** and a `GET` where there is only another method 405, instead
-  of an empty page with 200. A file that does not define its function is answered 500 and named in the log.
-- **The message of an exception in such a page goes to the log, no longer to the visitor** (with `--debug` to both).
 
 ## v0.0.5.0 — php-cgi scripts and large downloads no longer hold up other requests, and `--app` works again
 
