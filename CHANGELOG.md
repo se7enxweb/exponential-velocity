@@ -139,8 +139,8 @@ keep their names.
 Read these before you upgrade. The first three concern servers that run scripts through php-cgi
 (`Q.webserver.cgi.patterns`), the others every server:
 
-- **A script is stopped after 30 seconds.** That limit was in the settings before, but it was not kept. A script that
-  needs longer needs a higher `Q.webserver.cgi.timeout`, or `0` for no limit.
+- **A script is stopped after 30 seconds** (where PHP can fork; see Known limits). That limit was in the settings
+  before, but it was not kept. A script that needs longer needs a higher `Q.webserver.cgi.timeout`, or `0` for no limit.
 - **At most 16 of these scripts run at once** (`Q.webserver.cgi.processes`).
 - **A script no longer sees `HTTP_PROXY`, `HTTP_CONTENT_TYPE` and `HTTP_CONTENT_LENGTH`.** Type and length are in
   `CONTENT_TYPE` and `CONTENT_LENGTH`.
@@ -205,7 +205,8 @@ Read these before you upgrade. The first three concern servers that run scripts 
   kept.** The server waited for the script itself, and past `Q.webserver.cgi.timeout` it went on waiting. Each such
   request now has a process of its own, at most `Q.webserver.cgi.processes` (16) of them running a script at once. At
   the limit the visitor is answered 504, and the script and the programs it started get SIGTERM and, a second later,
-  SIGKILL. Without `pcntl` and `posix` (Windows) the server still waits for the script, up to the limit.
+  SIGKILL. Without `pcntl` or `posix` (Windows, for example) the server still waits for the script, up to the limit; see
+  Known limits.
 - **A task of your own under `Q.scheduler` no longer leaves a process behind with every run.** This happened when the
   server was started from its PHP files, not from the archive: the process did not end after the task, went on as a
   second server and ran the task as well, so their number doubled with every run. The server's own files keep PHP's
@@ -219,6 +220,17 @@ Read these before you upgrade. The first three concern servers that run scripts 
 - **Request headers become CGI variables as RFC 3875 names them, on every path that runs PHP.** `Proxy` is not passed on
   as `HTTP_PROXY`, and a header with an underscore in its name no longer replaces the one with a dash. A php-cgi script
   gets `CONTENT_TYPE` and `CONTENT_LENGTH` without `HTTP_` copies, the length being that of the body it is given.
+
+### Known limits
+
+- **Over HTTP/2, a script matched by `Q.webserver.cgi.patterns` runs in a worker, not through php-cgi.** Behind a proxy that
+  talks HTTP/1.1 to the server, as nginx does, this makes no difference. HTTP/2 is off unless
+  `Q.web.http2.enabled` is set. It will be corrected in 0.0.5.1.
+- **On Linux without `pcntl`, a php-cgi script may run on past its limit.** The visitor is answered 504 at the limit and
+  the server goes on, but the script itself may run to its own end. It will be corrected in 0.0.5.1. We have not tested
+  this on Windows.
+- **Where PHP can neither fork nor start processes (`proc_open` is disabled), the server runs no PHP scripts.** It serves
+  files and the pages of `handlers/` only. This was so before.
 
 ## v0.0.4.101 — rules for folders and the server's own addresses hold for every way of asking
 
