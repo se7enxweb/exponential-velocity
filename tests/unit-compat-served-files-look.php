@@ -23,7 +23,10 @@
  *     bytes, until the process ends: none at all is only possible without an
  *     exchange, which is how it is without open_basedir);
  *   - with open_basedir set, a file outside it is refused during the look as
- *     anywhere else, also when a link that was served leads there later.
+ *     anywhere else, also through a link. A link that was served and leads
+ *     there later does not run it either: an opcode cache that does not check
+ *     timestamps keeps the file the link led to before, as in PHP without
+ *     this server (opcache.revalidate_path).
  *
  *   php tests/unit-compat-served-files-look.php
  */
@@ -171,8 +174,15 @@ if ($based) {
 		// PHP refuses to make a link that leads out; another program can.
 		exec('ln -sfn ' . escapeshellarg($outside) . ' ' . escapeshellarg($link));
 		$W::startRequest();
-		check('...and is refused once it leads outside', @include $link, false);
+		check('...and does not run the file outside once it leads there', @include $link, 5);
 		$W::endRequest();
+		$new = $dir . DS . 'link-out.php';
+		exec('ln -sfn ' . escapeshellarg($outside) . ' ' . escapeshellarg($new));
+		$W::startRequest();
+		check('a link that leads outside from the start is refused', @include $new, false);
+		check('...and not there for the look', $W::nativeStats(array($new))[0], false);
+		$W::endRequest();
+		exec('unlink ' . escapeshellarg($new));
 		exec('unlink ' . escapeshellarg($link));
 	}
 }
