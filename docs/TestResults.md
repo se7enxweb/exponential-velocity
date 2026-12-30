@@ -9,7 +9,7 @@ Extensions: pcntl, sockets, pdo_sqlite, sqlite3, openssl, mbstring, phar, tokeni
 > engine (v1.1.0) before the Velocity fork, kept as it was. It does not describe
 > the current tree. Velocity's tests today are 198 unit tests (`tests/unit-*.php`,
 > run with `php tests/run-unit.php`) plus the integration scripts in `tests/`
-> that `.github/workflows/test.yml` runs on every push (`tests/run.sh --quick`,
+> that `.github/workflows/test.yml` runs for every pull request and push to main (`tests/run.sh --quick`,
 > `tests/testSapi.php`, `tests/run-probe.sh`, `tests/run-cgi.sh`, the `--app`
 > suites and others), and the Windows jobs in `.github/workflows/windows.yml`
 > ([windows.md](windows.md)). One of the limitations at the end has since been

@@ -359,7 +359,7 @@ Seven suites. Everything runs against a real server over a real socket — no mo
     php  tests/routing-parity.php  <platform>    # our matcher vs the Platform's
     bash tests/run-modes.sh <app> <platform>     # dual-mode acceptance
 
-CI runs all of them on every push (`.github/workflows/test.yml`), in three jobs: standalone, php-cgi, and `--app` against a fresh checkout of [Qbix/Platform](https://github.com/Qbix/Platform).
+CI runs all of them for every pull request and every push to main (`.github/workflows/test.yml`), in three jobs: standalone, php-cgi, and `--app` against a fresh checkout of [Qbix/Platform](https://github.com/Qbix/Platform).
 
 ### Testing `--app` mode
 
