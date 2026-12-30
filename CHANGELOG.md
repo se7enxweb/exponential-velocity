@@ -67,6 +67,10 @@ edited down to what a reader actually needs.
 
 ## Unreleased
 
+## v0.0.5.3 — persistent workers spend less time checking files, above all with open_basedir
+
+`composer update` is enough: a requirement of `~0.0.5.0` covers this version. No setting has to be changed.
+
 ### Fixed
 
 - **A persistent worker looks at the files it has served once per request, not twice, and in one go.** With
