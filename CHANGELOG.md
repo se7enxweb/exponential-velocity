@@ -76,9 +76,15 @@ edited down to what a reader actually needs.
 - **A persistent worker looks at the files it has served once per request, not twice, and in one go.** With
   `opcache.revalidate_freq` above 0 it checks before each request whether another process changed one of them. It did
   so again as the request ended, and with `open_basedir` set each single check exchanged the file wrapper twice and left
-  a resource behind for the life of the worker. Now one is left per request, about 120 bytes, whatever the number of
-  files: some 120 KB until a worker is replaced after `Q.webserver.maxRequests` (1000) requests. A changed file is
-  still noticed by the next request.
+  a resource behind for the life of the worker. A changed file is still noticed by the next request.
+
+  Measured with 4 workers, 331 PHP files, `open_basedir` set, `opcache.revalidate_freq` 60 and `Q.compat.statTtl` 0, in
+  10 alternating rounds of 200 requests: 131 ms of CPU per request instead of 320 (109-152 against 303-337). The page
+  consisted of file accesses only; real pages gain less, and without `open_basedir` the gain was not measured.
+
+  The check itself now leaves one resource per request behind, about 130 bytes, whatever the number of files. The
+  includes and file time questions of a page still leave some with `open_basedir`: about 10 KB per request on the page
+  above, against 60 KB before, until a worker is replaced after `Q.webserver.maxRequests` (1000) requests.
 
 ## v0.0.5.2 — repeated requests for static files get the right answer, and changed links are noticed
 
