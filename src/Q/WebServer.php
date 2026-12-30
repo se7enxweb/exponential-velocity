@@ -4141,9 +4141,15 @@ class Q_WebServer
 	/**
 	 * Paths that must always be revalidated, whatever the static lifetime is.
 	 *
-	 * Defaults cover the files that decide how a client behaves afterwards. An
-	 * installation can add to the list, and setting it to an empty array turns
-	 * the behaviour off entirely.
+	 * Defaults cover the files that decide how a client behaves afterwards.
+	 * Q.web.static.revalidate is the whole list: it takes the place of the
+	 * defaults, and an empty array leaves none of them. Two settings files that
+	 * each hold such a list are merged by position, so the second one replaces
+	 * entries of the first instead of adding to them.
+	 *
+	 * Q.web.static.revalidateAlso adds to whatever that list is. Its patterns
+	 * are keys ({"robots.txt": true}), so any number of settings files can each
+	 * add their own; false takes a pattern off again.
 	 *
 	 * @method revalidateAlways
 	 * @static
@@ -4164,6 +4170,14 @@ class Q_WebServer
 				'*.webmanifest',
 				'manifest.json'
 			);
+		}
+		$also = Q_Config::get('Q', 'web', 'static', 'revalidateAlso', null);
+		if (is_array($also)) foreach ($also as $pattern => $on) {
+			// a plain list is understood too, as long as only one file has it
+			if (is_int($pattern) and is_string($on)) list($pattern, $on) = array($on, true);
+			$pattern = (string)$pattern;
+			$patterns = array_values(array_diff($patterns, array($pattern)));
+			if ($on) $patterns[] = $pattern;
 		}
 		return $patterns;
 	}
