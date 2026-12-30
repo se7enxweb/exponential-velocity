@@ -1653,40 +1653,11 @@ class Q_WebServer_Cache
 			else if ($lk === 'last-modified') $lastModified = trim((string) $v);
 		}
 
-		$noneMatch = isset($requestHeaders['if-none-match'])
-			? trim((string) $requestHeaders['if-none-match']) : '';
-		$modifiedSince = isset($requestHeaders['if-modified-since'])
-			? trim((string) $requestHeaders['if-modified-since']) : '';
-
-		$fresh = false;
-
-		if ($noneMatch !== '' and $etag !== null and $etag !== '') {
-			// A weak comparison, which is what a cached representation wants:
-			// W/"x" and "x" describe the same bytes for this purpose.
-			$strip = function ($t) {
-				$t = trim($t);
-				if (strncasecmp($t, 'W/', 2) === 0) $t = substr($t, 2);
-				return trim($t, '"');
-			};
-			$want = $strip($etag);
-			foreach (explode(',', $noneMatch) as $candidate) {
-				$candidate = trim($candidate);
-				if ($candidate === '*' or $strip($candidate) === $want) {
-					$fresh = true;
-					break;
-				}
-			}
-			// If-None-Match was present and decided the matter, either way.
-			if (!$fresh) return null;
-		} else if ($modifiedSince !== '' and $lastModified !== null) {
-			$a = strtotime($modifiedSince);
-			$b = strtotime($lastModified);
-			// Not "equal": a client may hold something newer than the entry
-			// after a cache was rebuilt, and it is still current.
-			if ($a !== false and $b !== false and $b <= $a) $fresh = true;
-		}
-
-		if (!$fresh) return null;
+		if (!class_exists('Q_WebServer_Headers', false)) require_once __DIR__ . '/Headers.php';
+		$modified = $lastModified === null ? false : strtotime($lastModified);
+		// A page stored without a validator has nothing a client could hold on to.
+		if ((string) $etag === '' and $modified === false) return null;
+		if (!Q_WebServer_Headers::isUnchanged($requestHeaders, $etag, $modified)) return null;
 
 		// 304 carries the validators and the caching metadata, and nothing
 		// that describes a body, because there is no body.
