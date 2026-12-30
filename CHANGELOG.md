@@ -67,6 +67,12 @@ edited down to what a reader actually needs.
 
 ## Unreleased
 
+- **A refused socket is explained.** When the system refuses to create the
+  listening socket at all, PHP reports "Success", and the server printed just
+  that. It now names the usual reason, the seccomp profile of the container.
+  Known case: 32-bit x86 images with glibc under Docker 29.4.2; Docker 29.4.3
+  corrects it. The Platforms workflow runs `linux/386` with that corrected
+  profile, and the job counts from now on.
 - **Static files over HTTP/2 are answered 304** when the browser has them
   already; they were sent again in full. One comparison now serves files,
   images and stored pages over both protocols: `If-None-Match` with several

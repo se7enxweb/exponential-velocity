@@ -13,7 +13,8 @@ name: Platforms
 # the README is a record of something observed rather than an assumption.
 #
 # Nothing here gates a release. A platform that breaks should be visible
-# without holding up the platforms that work.
+# without holding up the platforms that work. A job that is allowed to fail says
+# so with continue-on-error; linux/386 is not, and turns this workflow red.
 
 on:
   push:
@@ -159,7 +160,9 @@ jobs:
     name: linux/${{ matrix.platform }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    continue-on-error: true
+    # linux/386 counts: it needs no emulation, so a red there is a real one.
+    # The emulated ones stay visible without holding anything up.
+    continue-on-error: ${{ matrix.platform != 'linux/386' }}
     strategy:
       fail-fast: false
       matrix:
@@ -182,9 +185,24 @@ jobs:
 
       - uses: docker/setup-qemu-action@v3
 
+      # Docker 29.4.2, which the runner carries, refuses socketcall(2) in its
+      # default seccomp profile. glibc on 32-bit x86 opens every socket through
+      # that call, so no program in such an image can, PHP included, and PHP
+      # calls the failure "Success". Docker 29.4.3 allows the call again; this
+      # is the profile it ships. musl uses the separate calls and is not
+      # affected. Remove this step once the runner has 29.4.3 or later.
+      - name: Use the seccomp profile of Docker 29.4.3
+        if: matrix.platform == 'linux/386'
+        run: |
+          docker version --format 'Docker {{.Server.Version}}'
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/seccomp.json" \
+            https://raw.githubusercontent.com/moby/profiles/refs/tags/seccomp/v0.2.3/seccomp/default.json
+          echo "536529b665dd0972c37bfb569f5d4ac8a53592e7b00752bc39ff063ca9864c74  $RUNNER_TEMP/seccomp.json" | sha256sum -c -
+          echo "SECCOMP=--security-opt seccomp=$RUNNER_TEMP/seccomp.json" >> "$GITHUB_ENV"
+
       - name: Serve a page on ${{ matrix.platform }}
         run: |
-          docker run --rm --platform ${{ matrix.platform }} \
+          docker run --rm --platform ${{ matrix.platform }} ${SECCOMP:-} \
             -v "$PWD":/src -w /src \
             php:8.3-cli \
             sh -c 'apt-get update -qq >/dev/null 2>&1; \

@@ -113,6 +113,15 @@ misses any of them fails its build.
 opcache is enabled for the command line, with the tracing JIT, since the server is
 a long-lived CLI process (`$PHP_INI_DIR/conf.d/zz-qbix-opcache.ini`).
 
+### 32-bit x86 images
+
+In a 32-bit x86 image with glibc (Debian, the official `php` images) every socket
+is opened through the system call `socketcall`. Docker 29.4.2 refuses that call in
+its default seccomp profile, so no program in such a container can open a socket,
+and this server does not start: `Could not bind to 0.0.0.0:8080`. Docker 29.4.3
+allows the call again; update Docker. Alpine images, 64-bit images and a 32-bit
+system without a container are not affected.
+
 ---
 
 ### Database add-ons: Oracle, Firebird, ODBC
