@@ -907,7 +907,7 @@ class Q_WebServer_Compat
 
 		// Stats remembered during the request are only good for the request.
 		if (class_exists('Q_WebServer_CompatFileWrapper', false)) {
-			Q_WebServer_CompatFileWrapper::forgetStats();
+			Q_WebServer_CompatFileWrapper::endRequest();
 		}
 
 		// ── Autoloaders stay registered ──
@@ -4215,7 +4215,10 @@ class Q_WebServer_CompatFileWrapper
 	{
 		if (self::$curl === null) {
 			self::$curl = false;
-			if (function_exists('curl_init') and function_exists('curl_version')) {
+			// With open_basedir set PHP does not let curl read files at all:
+			// every question would fail there first, and be asked again.
+			if (function_exists('curl_init') and function_exists('curl_version')
+				and (string) ini_get('open_basedir') === '') {
 				$v = curl_version();
 				if (!empty($v['protocols']) and in_array('file', $v['protocols'], true)) {
 					$h = curl_init();
@@ -4383,8 +4386,14 @@ class Q_WebServer_CompatFileWrapper
 		if (!self::$servedMtime or !self::opcacheTrustsItsCopy()) {
 			return;
 		}
+		// Without libcurl's file protocol each look would swap the wrapper out
+		// and in again, which costs time and leaves a resource behind per file
+		// for the life of the worker: one swap for the whole list instead.
+		$looked = self::curlHandle() === null
+			? self::nativeStats(array_combine(array_keys(self::$servedMtime), array_keys(self::$servedMtime)))
+			: null;
 		foreach (self::$servedMtime as $path => $mtime) {
-			$stat = self::includeStat($path);
+			$stat = $looked === null ? self::includeStat($path) : $looked[$path];
 			$now = $stat === false ? -1 : (int) $stat['mtime'];
 			if ($now !== $mtime) {
 				@opcache_invalidate($path, true);
@@ -4394,6 +4403,39 @@ class Q_WebServer_CompatFileWrapper
 		}
 		// Those stats were taken between requests; the next request takes its own.
 		self::dropStats();
+	}
+
+	/** @var bool whether this process looks at the served files as a request starts */
+	private static $looksAtStart = false;
+
+	/**
+	 * forgetStats() as a request starts, in a worker that calls this before
+	 * every request. Its endRequest() then leaves the look at the served files
+	 * to the next start: only that one can see a file changed while the worker
+	 * waited, and a second look right after the answer finds nothing the next
+	 * start would not.
+	 * @method startRequest
+	 * @static
+	 */
+	static function startRequest()
+	{
+		self::$looksAtStart = true;
+		self::forgetStats();
+	}
+
+	/**
+	 * forgetStats() as a request ends. Looks at the served files only where
+	 * nothing does as the next request starts.
+	 * @method endRequest
+	 * @static
+	 */
+	static function endRequest()
+	{
+		if (!self::$looksAtStart) {
+			self::forgetStats();
+		} elseif (self::statTtl() <= 0) {
+			self::dropStats();
+		}
 	}
 
 	/**

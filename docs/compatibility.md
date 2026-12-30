@@ -161,6 +161,22 @@ made by hand showing up to a second later is acceptable. Leave it at `0` while
 developing against files an editor is changing, or when another process writes
 files the application must see the instant they appear.
 
+### Served files and `opcache.revalidate_freq`
+
+With `opcache.revalidate_freq` above `0`, or `validate_timestamps` off, the opcode
+cache answers an include of a script it holds without opening the file, so the
+wrapper cannot notice that another process changed it. A persistent worker
+therefore looks at every PHP file it has served as each request starts, and drops
+the compile of any that changed. It looks once per request: a second look as the
+request ends would find nothing the next start does not.
+
+With `open_basedir` set, PHP does not let libcurl read files, and each look costs
+more, because PHP resolves the whole path every time. The worker then asks for all
+files with one exchange of the wrapper (`nativeStats()`, below). With
+`revalidate_freq=0` the cache checks for itself and there is no such look;
+`Q.compat.statTtl` spaces the looks out in time.
+`tests/unit-compat-served-files-look.php` covers this.
+
 ### Many files at once: `nativeStats()`
 
 Without the wrapper, `filemtime()` and `filesize()` are answered by libcurl's

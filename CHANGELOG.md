@@ -67,6 +67,13 @@ edited down to what a reader actually needs.
 
 ## Unreleased
 
+### Fixed
+
+- **A persistent worker looks at the files it has served once per request, not twice, and in one go.** With
+  `opcache.revalidate_freq` above 0 it checks before each request whether another process changed one of them. It did
+  so again as the request ended, and with `open_basedir` set each single check exchanged the file wrapper twice and left
+  a resource behind for the life of the worker. A changed file is still noticed by the next request.
+
 ## v0.0.5.2 — repeated requests for static files get the right answer, and changed links are noticed
 
 `composer update` is enough: a requirement of `~0.0.5.0` covers this version. No setting has to be changed.
