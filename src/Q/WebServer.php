@@ -9204,17 +9204,26 @@ WORKER;
 		static $pathCache = array();
 		$cacheKey = self::$rootDir . $urlPath;
 		if (isset($pathCache[$cacheKey])) {
-			$cached = $pathCache[$cacheKey];
-			// Quick mtime check for invalidation (cheaper than realpath)
-			if ($cached === null || file_exists($cached)) {
-				return $cached;
-			}
+			list($cached, $since) = $pathCache[$cacheKey];
+			$fresh = abs(time() - $since) < max(1, self::$fileCacheCheckInterval);
+			// Quick check for invalidation (cheaper than realpath)
+			if ($fresh and file_exists($cached)) return $cached;
 			unset($pathCache[$cacheKey]);
 		}
 
 		$rel = str_replace('/', DS, ltrim($urlPath, '/'));
 		// Block null bytes (directory traversal via null byte injection)
 		if (strpos($rel, "\0") !== false) return null;
+
+		// A link on the way may lead elsewhere by now, while what it led to is
+		// still there: resolved anew as often as a file is looked at for changes.
+		// PHP remembers links as well, for minutes and each one of a chain by
+		// itself, so it has to forget them all; once a second at most.
+		static $forgot = 0;
+		if (isset($fresh) and !$fresh and $forgot !== time()) {
+			clearstatcache(true);
+			$forgot = time();
+		}
 
 		// realpath() doesn't work on phar:// paths — use file_exists fallback
 		$candidate = self::$rootDir . $rel;
@@ -9282,14 +9291,13 @@ WORKER;
 				return $alt;
 			}
 			if (!$fsPath) {
-				if (count($pathCache) < 10000) $pathCache[$cacheKey] = null;
 				return null;
 			}
 		}
 
 		$fsPath = str_replace(array('/','\\'), DS, $fsPath);
 		$result = (is_dir($fsPath) || is_file($fsPath)) ? $fsPath : null;
-		if (count($pathCache) < 10000) $pathCache[$cacheKey] = $result;
+		if ($result !== null and count($pathCache) < 10000) $pathCache[$cacheKey] = array($result, time());
 		// Where a link led out of the root: insideRoot() asks the links of the
 		// named path (SymLinksIfOwnerMatch), which realpath() has dropped.
 		if ($result !== null and $result !== $candidate and count(self::$resolvedFrom) < 10000) {

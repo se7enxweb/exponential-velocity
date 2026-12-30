@@ -81,6 +81,11 @@ edited down to what a reader actually needs.
   own `Cache-Control`. It carried that of the other files, so with a long
   `Q.web.static.maxAge` a browser or cache that had asked again then kept them
   for that long.
+- **A symbolic link that leads elsewhere is noticed.** A static file reached
+  through a link, or through a folder that is one, was served from the former
+  target until the server restarted, as long as that file was still there. The
+  link is now followed anew as often as files are looked at for changes
+  (`Q.webserver.fileCache.checkInterval`, one second).
 
 ## v0.0.5.1 — large uploads and large answers go through files instead of memory
 

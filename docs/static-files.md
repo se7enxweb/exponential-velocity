@@ -11,7 +11,7 @@ A request for a file with an allowed extension is answered straight from disk. T
 - **`Last-Modified`**, from the file's modification time, for clients that validate with `If-Modified-Since` instead. It is looked at only when the request has no `If-None-Match`.
 - **`Cache-Control: public, max-age=0, must-revalidate`** by default. Browsers keep the file but check with the server before reusing it, and the check costs one `304`. If your asset URLs carry a version or hash, set `Q.web.static.maxAge` to the number of seconds a client may keep a file without asking (`public, max-age=N`). Files that decide how a client behaves later -- `sw.js`, `service-worker.js`, `*.webmanifest`, `manifest.json` -- are always sent with `no-cache, must-revalidate`; `Q.web.static.revalidate` replaces that list of patterns (an empty array turns it off). A `304` carries the same `Cache-Control` as the `200` of that file.
 
-Recently served files are held in an in-memory response cache keyed by path and content encoding, and revalidated against the file's modification time at intervals, so a hot file is not re-read from disk on every request. Files up to 1 MB are held (`Q.webserver.fileCache.maxFile`), 64 MB in all (`maxSize`), checked every second (`checkInterval`).
+Recently served files are held in an in-memory response cache keyed by path and content encoding, and revalidated against the file's modification time at intervals, so a hot file is not re-read from disk on every request. Files up to 1 MB are held (`Q.webserver.fileCache.maxFile`), 64 MB in all (`maxSize`), checked every second (`checkInterval`). A symbolic link that is pointed at another file is noticed in the same time.
 
 ### Which paths are files (`Q.web.static.paths`)
 

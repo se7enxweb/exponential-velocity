@@ -17,7 +17,9 @@
  *   - a missing file resolves to null;
  *   - the same path resolves to the file once it exists, in the same process;
  *   - a file that goes away is no longer resolved (as before);
- *   - an existing file is still remembered (one stat, no realpath).
+ *   - an existing file is still remembered (one stat, no realpath);
+ *   - a link, or a folder on the way that is one, is followed anew when it
+ *     leads elsewhere, though what it led to is still there.
  *
  *   php tests/unit-static-late-file.php
  */
@@ -60,6 +62,56 @@ clearstatcache();
 check('a file that went away is not resolved', $rs->invoke(null, $url), null);
 file_put_contents($file, 'body{}');
 check('written again: resolved again', $rs->invoke(null, $url), $file);
+
+// ── A link that leads elsewhere ──
+// The file itself, a folder on the way (current -> releases/one), and a chain
+// of two of which the second one is changed. PHP's own memory of links must
+// not hide it, so it has to be on here, and longer than this test runs.
+if (DS === '/') {
+	check("PHP remembers links here", (int) ini_get('realpath_cache_ttl') >= 60 and !ini_get('open_basedir'), true);
+	foreach (array('releases', 'releases/one', 'releases/two', 'releases/three') as $d) mkdir("$root/$d");
+	foreach (array('one', 'two', 'three') as $n) file_put_contents("$root/releases/$n/map.xml", $n);
+	$point = function ($link, $to) use ($root) {
+		symlink($to, "$root/$link.new");
+		rename("$root/$link.new", "$root/$link");
+	};
+	$ask = function ($what, $want) use ($rs, $root) {
+		foreach (array('/map.xml', '/current/map.xml', '/chain/map.xml') as $u) {
+			check("$u: $what", $rs->invoke(null, $u), $want === null ? null : "$root/releases/$want/map.xml");
+		}
+	};
+	$all = function ($to) use ($point) {
+		$point('map.xml', "releases/$to/map.xml");
+		$point('current', "releases/$to");
+		$point('stable', "releases/$to");
+	};
+	$point('chain', 'stable');
+	$interval = new ReflectionProperty('Q_WebServer', 'fileCacheCheckInterval');
+	$interval->setAccessible(true);
+	$every = $interval->getValue();
+
+	$all('one');
+	$ask('where the link leads', 'one');
+	// Within the interval nothing is resolved again: the change is not seen yet.
+	$interval->setValue(null, 600);
+	$all('two');
+	$ask('remembered within the interval', 'one');
+	$interval->setValue(null, $every);
+	sleep(2);
+	$ask('changed, the old target is still there', 'two');
+	$ask('and again', 'two');
+	$all('three');
+	unlink("$root/releases/two/map.xml");
+	rmdir("$root/releases/two");
+	sleep(2);
+	$ask('changed, the old target is gone', 'three');
+	foreach (array('map.xml', 'current', 'stable') as $l) unlink("$root/$l");
+	sleep(2);
+	$ask('the link is gone, its target is there', null);
+	unlink("$root/chain");
+	foreach (array('one', 'three') as $n) { unlink("$root/releases/$n/map.xml"); rmdir("$root/releases/$n"); }
+	rmdir("$root/releases");
+}
 
 $rp->setValue(null, $oldRoot);
 @unlink($file);
