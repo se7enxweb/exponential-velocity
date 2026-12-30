@@ -175,6 +175,8 @@ more, because PHP resolves the whole path every time. The worker then asks for a
 files with one exchange of the wrapper (`nativeStats()`, below). With
 `revalidate_freq=0` the cache checks for itself and there is no such look;
 `Q.compat.statTtl` spaces the looks out in time.
+For a single file the worker lets the stat itself say whether the path is there,
+where it otherwise resolves the path first (`tests/unit-compat-stat-once.php`).
 `tests/unit-compat-served-files-look.php` covers this.
 
 ### Many files at once: `nativeStats()`

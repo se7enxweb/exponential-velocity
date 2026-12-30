@@ -3964,12 +3964,29 @@ class Q_WebServer_CompatFileWrapper
 		if (isset(self::$statMemo[$realPath])) {
 			return self::$statMemo[$realPath];
 		}
-		if (self::existsAndIsDir($realPath) === null) {
-			return false;
+		if (self::statTellsAll()) {
+			// A path known to be missing, or that glob() does not find, needs no
+			// exchange of the wrapper. For the rest the stat itself is the answer,
+			// a link to nothing included: resolving the path first is not needed.
+			if ($realPath === '' or strpos($realPath, "\0") !== false) return false;
+			$known = isset(self::$existMemo[$realPath]);
+			if (!$known and (array_key_exists($realPath, self::$existMemo)
+				or !@glob(addcslashes($realPath, self::globSpecials()), GLOB_NOSORT))) {
+				self::rememberExists($realPath, null);
+				return false;
+			}
+			self::unwrap($realPath);
+			$stat = @stat($realPath);
+			self::rewrap();
+			self::rememberExists($realPath, $stat ? ($stat['mode'] & 0170000) === 0040000 : null);
+		} else {
+			if (self::existsAndIsDir($realPath) === null) {
+				return false;
+			}
+			self::unwrap($realPath);
+			$stat = @stat($realPath);
+			self::rewrap();
 		}
-		self::unwrap($realPath);
-		$stat = @stat($realPath);
-		self::rewrap();
 		if (!$stat) return false;
 		if (count(self::$statMemo) >= self::STAT_MEMO_MAX) {
 			self::$statMemo = array();
@@ -4942,7 +4959,7 @@ class Q_WebServer_CompatFileWrapper
 			return $stat ?: false;
 		}
 
-		if (self::existsAndIsDir($realPath) === null) {
+		if (!self::statTellsAll() and self::existsAndIsDir($realPath) === null) {
 			return false;
 		}
 
@@ -4995,10 +5012,28 @@ class Q_WebServer_CompatFileWrapper
 		if (isset(self::$existMemo[$path]) or array_key_exists($path, self::$existMemo)) {
 			return self::$existMemo[$path];
 		}
+		return self::rememberExists($path, self::askExistsAndIsDir($path));
+	}
+
+	/** Keep an answer of existsAndIsDir(), and return it. */
+	private static function rememberExists($path, $isDir)
+	{
 		if (count(self::$existMemo) >= self::STAT_MEMO_MAX) {
 			self::$existMemo = array();
 		}
-		return self::$existMemo[$path] = self::askExistsAndIsDir($path);
+		return self::$existMemo[$path] = $isDir;
+	}
+
+	/**
+	 * Whether realStat() finds out by its stat whether a path exists, instead
+	 * of asking first: in a worker, which remembers both, where a file's time
+	 * and size cannot be had without a stat anyway (open_basedir is set, see
+	 * curlHandle()). There PHP resolves a path anew, folder by folder, for
+	 * each question about it.
+	 */
+	private static function statTellsAll()
+	{
+		return self::$rememberExistence and self::curlHandle() === null;
 	}
 
 	/** @var array path => existsAndIsDir() answer, for as long as the stats */
