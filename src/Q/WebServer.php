@@ -619,7 +619,8 @@ class Q_WebServer
 			stream_context_create(array('socket' => self::listenOptions()))
 		);
 		if (!self::$socket) {
-			throw new Exception("Could not bind to {$host}:{$port} — $errstr");
+			throw new Exception("Could not bind to {$host}:{$port} — "
+				. self::listenError($errstr));
 		}
 		stream_set_blocking(self::$socket, false);
 		self::$acceptWatcher = Q_Evented::onReadable(
@@ -951,7 +952,8 @@ class Q_WebServer
 			$tlsContext
 		);
 		if (!self::$tlsSocket) {
-			self::console("[HTTPS] Could not bind to {$host}:{$port} — $errstr\n");
+			self::console("[HTTPS] Could not bind to {$host}:{$port} — "
+				. self::listenError($errstr) . "\n");
 			return;
 		}
 		stream_set_blocking(self::$tlsSocket, false);
@@ -8097,6 +8099,36 @@ WORKER;
 			$options['so_reuseport'] = true;
 		}
 		return $options;
+	}
+
+	/**
+	 * Why no listening socket could be opened, in words.
+	 *
+	 * When the system refuses the socket itself, before an address is tried,
+	 * PHP reports error 0 and the text of error 0: "Success". That says
+	 * nothing, so the usual reason is named instead. An error with a text of
+	 * its own is passed on as it is. The number is no help: PHP leaves it at 0
+	 * for a port in use as well.
+	 *
+	 * @method listenError
+	 * @static
+	 * @param {string} $errstr
+	 * @return {string}
+	 */
+	static function listenError($errstr)
+	{
+		$errstr = trim((string) $errstr);
+		$nothing = array('', 'success', 'no error', 'undefined error: 0', 'error 0');
+		if (!in_array(strtolower($errstr), $nothing, true)) {
+			return $errstr;
+		}
+		$text = 'the system refused to create a socket. In a container, look at '
+			. 'the seccomp profile it runs with';
+		if (PHP_INT_SIZE === 4) {
+			$text .= ': a 32-bit x86 program needs the system call socketcall, '
+				. 'which Docker 29.4.2 refuses and 29.4.3 allows again';
+		}
+		return $text . ' (docs/docker.md)';
 	}
 
 	/**
