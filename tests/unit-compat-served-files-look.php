@@ -17,7 +17,13 @@
  *   - so is one changed after the last answer, while the worker waited;
  *   - the look is made as a request starts, not a second time as it ends;
  *   - a process that never says a request starts still looks at the end;
- *   - looking at many files leaves at most one resource behind per request.
+ *   - over thousands of requests, looking at many files leaves at most one
+ *     resource and a few hundred bytes behind per request, whatever the number
+ *     of files (PHP keeps one for every exchange of a wrapper, about 120
+ *     bytes, until the process ends: none at all is only possible without an
+ *     exchange, which is how it is without open_basedir);
+ *   - with open_basedir set, a file outside it is refused during the look as
+ *     anywhere else, also when a link that was served leads there later.
  *
  *   php tests/unit-compat-served-files-look.php
  */
@@ -27,7 +33,10 @@ if (getenv('QBIX_LOOK_CHILD') === false) {
 	$dir = sys_get_temp_dir() . '/qbix-look-' . getmypid();
 	mkdir($dir, 0700, true);
 	$dir = realpath($dir);
-	foreach (array('without open_basedir' => '', 'with open_basedir' => dirname(__DIR__) . PATH_SEPARATOR . $dir) as $label => $base) {
+	$outside = $dir . '-outside.php';
+	file_put_contents($outside, '<?php return "outside";');
+	touch($outside, time() - 500);
+	foreach (array('without open_basedir' => '', 'with open_basedir' => dirname(__DIR__) . PATH_SEPARATOR . $dir . '/') as $label => $base) {
 		$out = array();
 		exec('QBIX_LOOK_CHILD=' . escapeshellarg($dir) . ' ' . escapeshellarg(PHP_BINARY)
 			. ' -d opcache.enable=1 -d opcache.enable_cli=1 -d opcache.revalidate_freq=600'
@@ -36,6 +45,7 @@ if (getenv('QBIX_LOOK_CHILD') === false) {
 		echo "  [$label]\n", implode("\n", $out), "\n";
 		$worst = max($worst, $code);
 	}
+	@unlink($outside);
 	@rmdir($dir);
 	exit($worst);
 }
@@ -118,14 +128,54 @@ $W::startRequest();
 check('a file changed while the worker waited is noticed', $serve(), $sum + 600);
 $W::endRequest();
 
-$before = $left();
-for ($r = 0; $r < 10; ++$r) {
+$requests = 3000;
+$round = function () use ($W, $serve) {
 	$W::startRequest();
-	$serve();
+	$ok = $serve();
 	$W::endRequest();
-}
+	return $ok;
+};
+for ($r = 0; $r < 50; ++$r) $round();
+gc_collect_cycles();
+$before = $left();
+$bytes = memory_get_usage();
+$good = 0;
+for ($r = 0; $r < $requests; ++$r) $good += $round() === $sum + 600 ? 1 : 0;
+gc_collect_cycles();
+$bytes = (memory_get_usage() - $bytes) / $requests;
 $grown = $left() - $before;
-check("ten requests over 60 files leave at most one resource each (left $grown)", $grown <= 10, true);
+$based = (string) ini_get('open_basedir') !== '';
+printf("  %d requests over 60 files left %d resource(s), %.0f bytes a request\n", $requests, $grown, $bytes);
+check('every one of them ran every file', $good, $requests);
+$curlFile = !$based && function_exists('curl_version')
+	&& in_array('file', (array) (curl_version()['protocols'] ?? array()), true);
+check('...leaving no more than one resource a request, none where curl can look',
+	$grown <= ($curlFile ? 0 : $requests), true);
+check('...and next to no memory', $bytes < 300, true);
+
+if ($based) {
+	$outside = $dir . '-outside.php';
+	check('a file outside open_basedir is not there for the look',
+		$W::nativeStats(array('in' => $files[4], 'out' => $outside))['out'], false);
+	check('...while one inside is', is_array($W::nativeStats(array($files[4]))[0]), true);
+	check('...nor can it be included afterwards', @include $outside, false);
+	$link = $dir . DS . 'link.php';
+	stream_wrapper_restore('file');
+	$made = @symlink($files[5], $link);
+	stream_wrapper_unregister('file');
+	stream_wrapper_register('file', $W);
+	if ($made) {
+		$W::startRequest();
+		check('a link inside runs', include $link, 5);
+		$W::endRequest();
+		// PHP refuses to make a link that leads out; another program can.
+		exec('ln -sfn ' . escapeshellarg($outside) . ' ' . escapeshellarg($link));
+		$W::startRequest();
+		check('...and is refused once it leads outside', @include $link, false);
+		$W::endRequest();
+		exec('unlink ' . escapeshellarg($link));
+	}
+}
 
 $other($files[3], null, 0);
 $W::startRequest();
