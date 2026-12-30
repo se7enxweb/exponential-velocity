@@ -1516,7 +1516,7 @@ class Q_WebServer
 					$built = self::buildFileResponse(
 						$fsPath, $ext, $asGet ? 'GET' : $request['method'], $request['headers']
 					);
-					if (is_array($built) and $request['method'] === 'HEAD' and !$asGet
+					if (is_array($built) and $built['status'] === 200 and $request['method'] === 'HEAD' and !$asGet
 						and !Q_WebServer_Http2_Connection::compressible(self::mimeType($ext), 1 << 20)
 					) {
 						$built['_length'] = (int) @filesize($fsPath);
@@ -4181,6 +4181,7 @@ class Q_WebServer
 		if ($is[1] <= 1048576 or ($is[1] < 5242880
 			and Q_WebServer_Headers::shouldCompress(self::servedType($ext), $is[1], $reqHeaders))) return null;
 		$answer = self::buildFileResponse($fsPath, $ext, 'HEAD', $reqHeaders, $is);
+		if ($answer['status'] === 304) return $answer;
 		$answer['_source'] = array('path' => $fsPath, 'is' => $is);
 		$answer['_length'] = $is[1];
 		return $answer;
@@ -4200,6 +4201,10 @@ class Q_WebServer
 			'Last-Modified' => gmdate('D, d M Y H:i:s', $mtime) . ' GMT',
 			'Cache-Control' => self::staticCacheControl($fsPath)
 		);
+		if (Q_WebServer_Headers::isUnchanged($reqHeaders, $headers['ETag'], $mtime)) {
+			unset($headers['Content-Type']);
+			return array('status' => 304, 'body' => '', 'headers' => $headers);
+		}
 		// An SVG runs nothing and loads nothing when opened directly.
 		$headers += Q_WebServer_ResponseHeaders::forFile($ext);
 		if ($method === 'HEAD') {
@@ -6602,16 +6607,9 @@ WORKER;
 			$etag = $cached['etag'];
 
 			// 304 against cached etag
-			if (isset($reqHeaders['if-none-match']) && trim($reqHeaders['if-none-match']) === $etag) {
-				self::sendNotModified($client, $etag, $cached['mtime'], $keepAlive);
+			if (Q_WebServer_Headers::isUnchanged($reqHeaders, $etag, $cached['mtime'])) {
+				self::sendNotModified($client, $etag, $cached['mtime'], $keepAlive, $fsPath);
 				return;
-			}
-			if (isset($reqHeaders['if-modified-since'])) {
-				$since = strtotime($reqHeaders['if-modified-since']);
-				if ($since !== false && $cached['mtime'] <= $since) {
-					self::sendNotModified($client, $etag, $cached['mtime'], $keepAlive);
-					return;
-				}
 			}
 
 			// Serve from cache — single fwrite
@@ -6630,16 +6628,9 @@ WORKER;
 		$etag = '"' . dechex($mtime) . '-' . dechex($size) . '"';
 
 		// 304 Not Modified
-		if (isset($reqHeaders['if-none-match']) && trim($reqHeaders['if-none-match']) === $etag) {
-			self::sendNotModified($client, $etag, $mtime, $keepAlive);
+		if (Q_WebServer_Headers::isUnchanged($reqHeaders, $etag, $mtime)) {
+			self::sendNotModified($client, $etag, $mtime, $keepAlive, $fsPath);
 			return;
-		}
-		if (isset($reqHeaders['if-modified-since'])) {
-			$since = strtotime($reqHeaders['if-modified-since']);
-			if ($since !== false && $mtime <= $since) {
-				self::sendNotModified($client, $etag, $mtime, $keepAlive);
-				return;
-			}
 		}
 
 		$contentType = self::servedType($ext);
@@ -8869,11 +8860,11 @@ WORKER;
 		self::$lastStatus = $code;
 	}
 
-	private static function sendNotModified($client, $etag, $mtime, $keepAlive = false) {
+	private static function sendNotModified($client, $etag, $mtime, $keepAlive = false, $fsPath = null) {
 		$conn = $keepAlive ? 'keep-alive' : 'close';
 		self::send($client, "HTTP/1.1 304 Not Modified\r\nETag: $etag\r\n"
 			. "Last-Modified: " . gmdate('D, d M Y H:i:s', $mtime) . " GMT\r\n"
-			. "Cache-Control: " . self::staticCacheControl() . "\r\n"
+			. "Cache-Control: " . self::staticCacheControl($fsPath) . "\r\n"
 			. Q_WebServer_ResponseHeaders::serverLines($client, array('etag', 'last-modified', 'cache-control'))
 			. "Content-Length: 0\r\nConnection: $conn\r\n\r\n");
 		self::$lastStatus = 304;

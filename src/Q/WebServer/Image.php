@@ -368,10 +368,9 @@ class Q_WebServer_Image
 		$etag = '"' . dechex(filemtime($path)) . '-' . dechex(strlen($body)) . '"';
 
 		// 304 Not Modified
-		$ifNone = $parsed['headers']['if-none-match'] ?? '';
-		if ($ifNone === $etag) {
-			return array('status' => 304, 'body' => '',
-				'headers' => array('ETag' => $etag));
+		if (Q_WebServer_Headers::isUnchanged($parsed['headers'], $etag)) {
+			return array('status' => 304, 'body' => '', 'headers' => array('ETag' => $etag,
+				'Cache-Control' => 'public, max-age=31536000, immutable', 'Vary' => 'Accept'));
 		}
 
 		return array(

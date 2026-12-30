@@ -271,6 +271,46 @@ class Q_WebServer_Headers
 	}
 
 	/**
+	 * Whether the client already has what would be sent: 304 is the answer to
+	 * a GET or HEAD then. One comparison for files, images and stored pages,
+	 * over HTTP/1.1 and HTTP/2 (RFC 9110, 13.1 and 13.2.2).
+	 *
+	 * If-None-Match decides alone where it is sent: "*", or a list of tags of
+	 * which one is ours. Weak comparison, so W/"x" and "x" are the same.
+	 * Otherwise If-Modified-Since, if it is a date.
+	 *
+	 * @method isUnchanged
+	 * @static
+	 * @param {array} $requestHeaders lowercased names
+	 * @param {string|null} $etag
+	 * @param {integer|false|null} $modified a time; false or null when there is none
+	 * @return {boolean}
+	 */
+	static function isUnchanged($requestHeaders, $etag, $modified = null)
+	{
+		$tags = trim((string) ($requestHeaders['if-none-match'] ?? ''));
+		if ($tags !== '') {
+			if ($tags === '*') return true;
+			$etag = (string) $etag;
+			if ($etag === '') return false;
+			if ($tags === $etag) return true;
+			$plain = function ($tag) {
+				return trim(strncasecmp($tag, 'W/', 2) === 0 ? substr($tag, 2) : $tag, '"');
+			};
+			// A comma may be part of a tag. One without quotes is not valid,
+			// but applications send them, and clients send them back.
+			if (!preg_match_all('~(?:W/)?"[^"]*"|[^\s,"]+~i', $tags, $all)) return false;
+			return in_array($plain($etag), array_map($plain, $all[0]), true);
+		}
+		$since = trim((string) ($requestHeaders['if-modified-since'] ?? ''));
+		if ($since === '' or $modified === null or $modified === false) return false;
+		// strtotime() also reads words such as "tomorrow".
+		if (!preg_match('/\d:\d\d:\d\d/', $since)) return false;
+		$since = strtotime($since);
+		return $since !== false and $modified <= $since;
+	}
+
+	/**
 	 * Serve a file via X-Accel-Redirect, applying compression
 	 * if appropriate. Merges headers the PHP script set
 	 * (Content-Type, Cache-Control, etc.) with file serving headers.
