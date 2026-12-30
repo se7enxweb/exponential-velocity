@@ -67,25 +67,33 @@ edited down to what a reader actually needs.
 
 ## Unreleased
 
-- **A refused socket is explained.** When the system refuses to create the
-  listening socket at all, PHP reports "Success", and the server printed just
-  that. It now names the usual reason, the seccomp profile of the container.
-  Known case: 32-bit x86 images with glibc under Docker 29.4.2; Docker 29.4.3
-  corrects it. The Platforms workflow runs `linux/386` with that corrected
-  profile, and the job counts from now on.
-- **Static files over HTTP/2 are answered 304** when the browser has them
-  already; they were sent again in full. One comparison now serves files,
-  images and stored pages over both protocols: `If-None-Match` with several
-  tags, weak ones and `*`, and `If-Modified-Since` only without it. The 304 for
-  files on the `Q.web.static.revalidate` list, such as `sw.js`, repeats their
-  own `Cache-Control`. It carried that of the other files, so with a long
-  `Q.web.static.maxAge` a browser or cache that had asked again then kept them
-  for that long.
-- **A symbolic link that leads elsewhere is noticed.** A static file reached
-  through a link, or through a folder that is one, was served from the former
-  target until the server restarted, as long as that file was still there. The
-  link is now followed anew as often as files are looked at for changes
+## v0.0.5.2 — repeated requests for static files get the right answer, and changed links are noticed
+
+`composer update` is enough: a requirement of `~0.0.5.0` covers this version. No setting has to be changed.
+
+### Fixed
+
+- **A 304 says the same about keeping a file as its 200.** For files on the `Q.web.static.revalidate` list, such as
+  `sw.js`, it carried the `Cache-Control` of all other files. With a long `Q.web.static.maxAge`, a browser or cache that
+  had asked again kept them for that long. Caches in front of the server may still hold such files: clear them there
+  once after the update.
+- **A symbolic link that leads elsewhere is noticed.** A static file reached through a link, or through a folder on the
+  way that is one (`current` -> `releases/...`), was served from the former target until the server restarted, as long as
+  that file was still there. The link is now followed anew as often as files are looked at for changes
   (`Q.webserver.fileCache.checkInterval`, one second).
+- **A refused listening socket is explained.** When the system refuses to create it at all, PHP reports "Success", and the
+  server printed just that. It now names the usual reason, the seccomp profile of the container. Known case: 32-bit x86
+  images with glibc under Docker 29.4.2; Docker 29.4.3 corrects it.
+
+### Added
+
+- **Unchanged static files over HTTP/2 are answered 304;** they were sent again in full. One comparison now serves files,
+  images and stored pages over HTTP/1.1 and HTTP/2: `If-None-Match` with several tags, weak ones and `*`, and
+  `If-Modified-Since` only without it.
+
+### Updated
+
+- The Platforms workflow runs `linux/386` with the corrected profile of Docker 29.4.3, and the job counts from now on.
 
 ## v0.0.5.1 — large uploads and large answers go through files instead of memory
 
