@@ -1899,12 +1899,12 @@ class Q_WebServer_Pool
 		}
 
 		// Look at the files served so far again before this request runs, not
-		// only after the last one ended: a file rewritten while the worker sat
+		// after the last one ended: a file rewritten while the worker sat
 		// idle was otherwise served once more from the opcode cache's old
 		// compile, which with opcache.revalidate_freq > 0 does not look at the
-		// file itself for that long. See CompatFileWrapper::forgetStats().
+		// file itself for that long. See CompatFileWrapper::startRequest().
 		if (class_exists('Q_WebServer_CompatFileWrapper', false)) {
-			Q_WebServer_CompatFileWrapper::forgetStats();
+			Q_WebServer_CompatFileWrapper::startRequest();
 		}
 
 		// One capture buffer for the life of the worker, reused per request --
