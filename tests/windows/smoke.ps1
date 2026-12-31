@@ -58,6 +58,18 @@ function Get-Page([int]$port, [string]$path) {
     }
 }
 
+# The processes $parentPid has started. Windows keeps the number of a process's parent after the parent has ended,
+# and gives that number to another process later: one that is older than its parent was started by a former one.
+function Started-By([int]$parentPid, [datetime]$parentStart) {
+    return @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $parentPid" | Where-Object { $_.CreationDate -ge $parentStart })
+}
+
+# Whether that process still runs, and not another one that has its number by now.
+function Still-Runs($p) {
+    $now = Get-CimInstance Win32_Process -Filter "ProcessId = $($p.ProcessId)" -ErrorAction SilentlyContinue
+    return [bool]($now -and $now.CreationDate -eq $p.CreationDate)
+}
+
 $base = Join-Path ([System.IO.Path]::GetTempPath()) ("vc-smoke-" + [guid]::NewGuid().ToString("N").Substring(0, 8))
 $web = Join-Path $base "web"
 New-Item -ItemType Directory -Force -Path $web | Out-Null
@@ -97,6 +109,11 @@ if (-not $up) {
     exit 1
 }
 
+$serverStart = $server.StartTime
+$mine = @(Started-By $PID (Get-Process -Id $PID).StartTime | ForEach-Object { $_.ProcessId })
+$later = @(Started-By $PID (Get-Date).AddMinutes(1))
+Check "a process is told from one of a former process with the same number" (($mine -contains $server.Id) -and $later.Count -eq 0) "($($mine -join ', ') / $($later.Count))"
+
 $pids = @{}
 for ($i = 0; $i -lt 6; $i++) {
     $r = Get-Page $port "/pid.php"
@@ -120,7 +137,7 @@ for ($i = 0; $i -lt 6; $i++) {
 }
 Check "requests answered after a worker was killed" $ok
 Check "...never by the killed one" (-not ($again -contains $victim))
-$children = @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($server.Id)")
+$children = @(Started-By $server.Id $serverStart)
 Check "...pool back to $Workers workers" ($children.Count -ge $Workers) "($($children.Count))"
 
 $r = Get-Page $port "/fatal.php"
@@ -128,15 +145,14 @@ Check "a fatal error answers 500" ($r.Status -eq 500) "(got $($r.Status))"
 $r = Get-Page $port "/pid.php"
 Check "...and the pool goes on" ($r.Status -eq 200)
 
-$workerPids = @($children | ForEach-Object { $_.ProcessId })
 $stopProc = Start-Process -FilePath $exe -ArgumentList (($pre + @("--stop", "--pid=$pidFile")) | ForEach-Object { Quote $_ }) `
     -PassThru -NoNewWindow -Wait -RedirectStandardOutput "$base\stop.out" -RedirectStandardError "$base\stop.err"
 Write-Host "  --stop exit $($stopProc.ExitCode): $((Get-Content "$base\stop.out", "$base\stop.err" -ErrorAction SilentlyContinue) -join ' ')"
 $gone = $server.WaitForExit(20000)
 Check "--stop ends the server" $gone
 Start-Sleep -Seconds 1
-$left = @($workerPids | Where-Object { Get-Process -Id $_ -ErrorAction SilentlyContinue })
-Check "...and every worker" ($left.Count -eq 0) "(left: $($left -join ', '))"
+$left = @($children | Where-Object { Still-Runs $_ })
+Check "...and every worker" ($left.Count -eq 0) "(left: $(($left | ForEach-Object { "$($_.ProcessId) $($_.Name), started $($_.CreationDate.ToString('HH:mm:ss.fff'))" }) -join '; '); server $($server.Id), started $($serverStart.ToString('HH:mm:ss.fff')))"
 $text = (Get-Content $log, "$log.err" -Raw -ErrorAction SilentlyContinue) -join "`n"
 Check "...gracefully" ($text -like "*Graceful shutdown (stop requested)*")
 
@@ -146,7 +162,7 @@ catch { $free = $false }
 Check "the port is free afterwards" $free
 
 if (-not $server.HasExited) { Stop-Process -Id $server.Id -Force }
-foreach ($p in $left) { Stop-Process -Id $p -Force -ErrorAction SilentlyContinue }
+foreach ($p in $left) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
 
 Write-Host ""
 if ($script:fail -eq 0) { Write-Host "PASS  $($script:pass) passed, 0 failed" } else { Write-Host "FAIL  $($script:pass) passed, $($script:fail) failed" }
