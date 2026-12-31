@@ -184,7 +184,9 @@ the type switch:
 | 6.5 | `SETTINGS` length not a multiple of 6 | `FRAME_SIZE_ERROR` |
 | 6.5 | `SETTINGS` with `ACK` and a payload | `FRAME_SIZE_ERROR` |
 | 6.7 | `PING` that is not 8 octets | `FRAME_SIZE_ERROR` |
+| 6.5.2 | `SETTINGS_INITIAL_WINDOW_SIZE` above 2^31-1, or one that takes an open stream above it | `FLOW_CONTROL_ERROR` |
 | 6.9 | `WINDOW_UPDATE` of 0 | `PROTOCOL_ERROR` |
+| 6.9.1 | `WINDOW_UPDATE` that takes a window above 2^31-1 | `FLOW_CONTROL_ERROR`; for one stream, only that stream |
 | 6.4 | `RST_STREAM` that is not 4 octets | `FRAME_SIZE_ERROR` |
 | 6.8 | `GOAWAY` shorter than 8 octets | `FRAME_SIZE_ERROR` |
 
