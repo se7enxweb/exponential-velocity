@@ -44,7 +44,7 @@ check('everything else is forked by Q_WebServer_Fork::start()', $forks, array())
 // looked at: one that is meant to end a request must say so.
 ksort($exits);
 check('the exits in the server\'s own files', $exits, array(
-	'Q/WebServer.php' => 11,                       // a refused start, a stop
+	'Q/WebServer.php' => 12,                       // a refused start, a stop, endAtHead() in the process forked for a page
 	'Q/WebServer/About.php' => 1,                  // --version
 	'Q/WebServer/Compat.php' => 1,                 // PHP's own, behind the hook
 	'Q/WebServer/Distribution/Vc/expinfo.php' => 1,// a program
