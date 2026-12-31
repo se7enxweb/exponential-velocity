@@ -127,6 +127,7 @@ class Q_WebServer_Compat
 			Q_WebServer_Pool::streamFlush();
 			return;
 		}
+		if (class_exists('Q_WebServer', false) and Q_WebServer::headIsOut()) throw new Q_WebServer_ExitSignal(0);
 		\flush();
 	}
 

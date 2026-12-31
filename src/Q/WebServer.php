@@ -5090,7 +5090,9 @@ class Q_WebServer
 	 * validate comes before every method, and refuses by an exit(), an
 	 * exception, a status of 300 or more, a Location, or by returning false: then neither
 	 * of the others runs. An exit() in one of the others ends the page there.
-	 * What is printed and the status set by then are the answer.
+	 * What is printed and the status set by then are the answer. A HEAD runs
+	 * the page as for a GET, so that it is told the same headers, where there is
+	 * no handler of its own; whoever sends the answer leaves the body out.
 	 * @method runHandlers
 	 * @static
 	 * @param {string} $page "module/action"
@@ -5127,6 +5129,11 @@ class Q_WebServer
 				return 403;
 			}
 			$ran = $known && $has($verb);
+			// A HEAD is a GET whose body is not sent, unless the page has a head.php.
+			if (!$ran and $method === 'HEAD') {
+				$method = 'GET';
+				$ran = $has($verb = 'get');
+			}
 			if ($ran) Q::event("$page/$verb", $routed);
 			elseif ($method !== 'GET') return self::refuseMethod($has);
 			$last = $has('response');
@@ -5193,11 +5200,49 @@ class Q_WebServer
 		return true;   // no file of that name
 	}
 
+	/** Whether a page runs for a HEAD in the server's own process, where flush() asks headIsOut(). */
+	private static $headEnds = false;
+
+	/** Whether that page is a stream: with its first flush() its headers are out, and so is the answer. */
+	static function headIsOut()
+	{
+		return self::$headEnds and Q_WebServer_State::isStreaming();
+	}
+
+	/**
+	 * For a page that answers a HEAD in a process of its own: open its output
+	 * buffer, and end the page once its headers are out if it is a stream (see
+	 * Q_WebServer_State::isStreaming()). An event stream has no end of its own,
+	 * and all it would print is left out of the answer anyway.
+	 *
+	 * Its headers are out when it has printed something, whether or not that
+	 * has left a buffer. Looked at once a second, by a signal: the page may
+	 * have closed the buffer, PHP's own flush() tells nobody, and a sleep()
+	 * between two events is woken by it. exit() cannot be caught by the page.
+	 */
+	private static function endAtHead()
+	{
+		$printed = false;
+		ob_start(function ($bytes) use (&$printed) {
+			if ($bytes !== '') $printed = true;
+			return $bytes;
+		});
+		if (!function_exists('pcntl_alarm') or !function_exists('pcntl_async_signals')) return;
+		pcntl_async_signals(true);
+		pcntl_signal(SIGALRM, function () use (&$printed) {
+			$out = $printed;
+			foreach (ob_get_status(true) as $buffer) if ($buffer['buffer_used'] > 0) $out = true;
+			if (($out or !ob_get_level()) and Q_WebServer_State::isStreaming()) exit;
+			pcntl_alarm(1);
+		});
+		pcntl_alarm(1);
+	}
+
 	/** Whether something may refuse a request for this page: a validate, or what is attached to one of its events. */
 	private static function isChecked($page, $method)
 	{
 		if (self::isAppEvent("$page/validate")) return true;
-		foreach (array('validate', strtolower($method), 'response') as $what) {
+		foreach (array('validate', strtolower($method), $method === 'HEAD' ? 'get' : 'response', 'response') as $what) {
 			foreach (array('handlersBeforeEvent', 'handlersAfterEvent') as $k) {
 				if (Q_Config::get('Q', $k, "$page/$what", null)) return true;
 			}
@@ -5301,11 +5346,13 @@ class Q_WebServer
 		if ($forked) {
 			// ── In the process forked for this request ──
 			self::dropOutputBuffers();
-			ob_start();
+			if ($method === 'HEAD') self::endAtHead();
+			else ob_start();
 			$sent = false;
 			$send = function ($status, $headers = null) use (&$sent, $client, $parsed) {
 				if ($sent) return;
 				$sent = true;
+				if (function_exists('pcntl_alarm')) pcntl_alarm(0);   // endAtHead()'s
 				if ($headers === null) {
 					$headers = Q_WebServer::getResponseHeaders();
 					$code = http_response_code();
@@ -5356,6 +5403,7 @@ class Q_WebServer
 		$status = 200;
 		$headers = $cookies = array();
 		$putBack = self::processSettings();
+		self::$headEnds = $method === 'HEAD';
 
 		try {
 			list($status, $headers) = self::transformed(function () use ($module, $action, $method, $routed, &$cookies) {
@@ -5381,6 +5429,7 @@ class Q_WebServer
 			$headers['Content-Type'] = 'application/json';
 			if (class_exists('Q_WebServer_ErrorReport')) Q_WebServer_ErrorReport::log($e, 'in-process');
 		}
+		self::$headEnds = false;
 
 		$body = ob_get_clean();
 		header_remove();
