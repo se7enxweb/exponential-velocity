@@ -1,7 +1,10 @@
 name: tests
 
 on:
+  # A branch is tested through its pull request. Testing its push as well ran every job twice for one commit.
   push:
+    branches: [main]
+    tags: ['v*']
   pull_request:
 
 # One group per branch, pull request or tag: a newer push cancels the run it supersedes. A release tag and a

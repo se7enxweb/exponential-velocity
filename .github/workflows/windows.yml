@@ -23,7 +23,10 @@ name: windows
 # Logs are uploaded as artifacts either way.
 
 on:
+  # A branch is tested through its pull request. Testing its push as well ran every job twice for one commit.
   push:
+    branches: [main]
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
