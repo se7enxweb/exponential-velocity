@@ -277,6 +277,33 @@ class Q_WebServer_Http2_Connection
 	 */
 	protected $room = false;
 
+	/** The largest a flow-control window may be (RFC 9113, 6.9.1). */
+	const MAX_WINDOW = 0x7fffffff;
+
+	/**
+	 * The peer's SETTINGS_INITIAL_WINDOW_SIZE: for the streams it opens from
+	 * now on, and by the difference for those that are open (RFC 9113,
+	 * 6.9.2). A window may become negative by it, and then nothing is sent on
+	 * that stream until WINDOW_UPDATEs have brought it above zero again.
+	 *
+	 * @method resizeWindows
+	 * @param {integer} $size
+	 * @return {boolean} false when it, or the window of an open stream, would be too large
+	 */
+	protected function resizeWindows($size)
+	{
+		// Above 2^31-1 it is read as a negative number where PHP has 32 bits.
+		if ($size < 0 or $size > self::MAX_WINDOW) return false;
+		$by = $size - $this->initialSendWindow;
+		foreach ($this->streams as $s) {
+			if ($by > self::MAX_WINDOW - $s['sendWindow']) return false;
+		}
+		foreach ($this->streams as $id => $s) $this->streams[$id]['sendWindow'] += $by;
+		$this->initialSendWindow = $size;
+		if ($by > 0) $this->room = true;   // feed() sends what waited for it
+		return true;
+	}
+
 	/**
 	 * Act on one frame.
 	 *
@@ -378,7 +405,10 @@ class Q_WebServer_Http2_Connection
 				$this->outbound->resize($settings[$F::SETTINGS_HEADER_TABLE_SIZE]);
 			}
 			if (isset($settings[$F::SETTINGS_INITIAL_WINDOW_SIZE])) {
-				$this->initialSendWindow = $settings[$F::SETTINGS_INITIAL_WINDOW_SIZE];
+				if (!$this->resizeWindows($settings[$F::SETTINGS_INITIAL_WINDOW_SIZE])) {
+					$this->goaway($F::FLOW_CONTROL_ERROR);
+					return false;
+				}
 			}
 			if (isset($settings[$F::SETTINGS_MAX_FRAME_SIZE])) {
 				$this->maxFrameSize = $settings[$F::SETTINGS_MAX_FRAME_SIZE];
@@ -399,9 +429,18 @@ class Q_WebServer_Http2_Connection
 			$increment = $F::readUint31($frame['payload']);
 			if ($stream === 0) {
 				// Room on the connection may unblock any stream.
+				if ($increment > self::MAX_WINDOW - $this->sendWindow) {
+					$this->goaway($F::FLOW_CONTROL_ERROR);
+					return false;
+				}
 				$this->sendWindow += $increment;
 				$this->room = true;
 			} elseif (isset($this->streams[$stream])) {
+				if ($increment > self::MAX_WINDOW - $this->streams[$stream]['sendWindow']) {
+					$this->streamReset($stream, $F::FLOW_CONTROL_ERROR);
+					$this->cancelled($stream);
+					return true;
+				}
 				$this->streams[$stream]['sendWindow'] += $increment;
 				$this->room = true;
 			}
@@ -1434,7 +1473,9 @@ class Q_WebServer_Http2_Connection
 			foreach (array_keys($this->streams) as $stream) {
 				// A stream already answering has sent its head; a second one
 				// would be a protocol error of our own.
-				if (!empty($this->streams[$stream]['streaming'])) continue;
+				if (!empty($this->streams[$stream]['streaming'])
+					or (string) $this->streams[$stream]['pending'] !== ''
+					or !empty($this->streams[$stream]['source'])) continue;
 				$this->respond($stream, Q_WebServer_Http2_ErrorPage::response(
 					'the HTTP/2 connection failed with error code ' . $error, $stream
 				));
