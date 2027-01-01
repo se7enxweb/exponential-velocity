@@ -836,6 +836,19 @@ jobs:
           tail -n +2 section.md \
             | sed '/^[0-9]\{4\}-[0-9]\{2\}-[0-9]\{2\}[[:space:]]*$/d' \
             | awk 'NF {f = 1} f' > tag-body.md
+          # A note prepared for this release takes the section's place. Its first
+          # line is the title, "# vX.Y.Z.N — summary". The section above is still
+          # what decides whether a release is published.
+          note="packaging/release-notes/$tag.md"
+          if [ -f "$note" ]; then
+            case "$(head -1 "$note")" in
+              "# $tag "*)
+                head -1 "$note" | sed 's/^#[[:space:]]*//' > tag-title.txt
+                tail -n +2 "$note" | awk 'NF {f = 1} f' > tag-body.md ;;
+              *)
+                echo "::warning::$note does not begin with '# $tag — summary', so the release takes the section." ;;
+            esac
+          fi
           # Then the two links that make this findable: the whole changelog,
           # and what actually changed since the release before this one.
           prev=$(git tag -l 'v*' --sort=version:refname \
