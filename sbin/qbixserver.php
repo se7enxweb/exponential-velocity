@@ -733,6 +733,7 @@ Q_WebServer_OwnClasses::claim();
 $envFile = $projectRoot . DIRECTORY_SEPARATOR . '.env';
 if ($loadProject && file_exists($envFile)) {
 	$lines = file($envFile, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+	$variables = array();
 	foreach ($lines as $line) {
 		$line = trim($line);
 		if ($line === '' || $line[0] === '#') continue;
@@ -747,10 +748,9 @@ if ($loadProject && file_exists($envFile)) {
 		) {
 			$value = substr($value, 1, -1);
 		}
-		$_ENV[$name] = $value;
-		$_SERVER[$name] = $value;
-		putenv("$name=$value");
+		$variables[$name] = $value;
 	}
+	Q_WebServer_State::environmentFile($variables);
 }
 
 // ── Load config ─────────────────────────────────────

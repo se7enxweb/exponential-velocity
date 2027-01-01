@@ -177,8 +177,7 @@ class Q_WebServer_PortablePool extends Q_WebServer_Pool
 		foreach (self::inheritedDescriptors() as $fd) {
 			if (!isset($spec[$fd])) $spec[$fd] = array('file', '/dev/null', 'r');
 		}
-		$env = getenv();
-		if (!is_array($env)) $env = array();
+		$env = Q_WebServer_State::givenEnvironment();
 		$env['QBIX_POOL_WORKER'] = $this->listenAddress;
 		$env['QBIX_POOL_INDEX'] = (string) $index;
 		$options = $windows

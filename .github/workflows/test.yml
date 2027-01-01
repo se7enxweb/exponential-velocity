@@ -133,6 +133,9 @@ jobs:
       - name: Autoloaders across requests
         run: bash tests/autoloader-persistence.sh
 
+      - name: Entry scripts that return the application
+        run: bash tests/entry-returns-application.sh
+
       - name: REQUEST_* keys across requests
         run: bash tests/request-keys-reset.sh
 

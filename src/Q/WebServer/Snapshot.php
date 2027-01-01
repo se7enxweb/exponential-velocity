@@ -386,11 +386,45 @@ class Q_WebServer_Snapshot
 		'Q_WebServer_CompatFileWrapper' => true,
 	);
 
+	/**
+	 * Whether a class is a part of Composer's generated autoloader. Which
+	 * loader it has built is the process's own state, like the classes that
+	 * loader has declared: put back to null, the next request that asks for the
+	 * loader would build it again, and PHP ends the worker over the class in
+	 * autoload_static.php that is declared twice.
+	 *
+	 * @method isAutoloader
+	 * @static
+	 * @param {string} $cls
+	 * @return {boolean}
+	 */
+	static function isAutoloader($cls)
+	{
+		return strncmp($cls, 'ComposerAutoloaderInit', 22) === 0 or $cls === 'Composer\\Autoload\\ClassLoader';
+	}
+
+	/**
+	 * Composer's getLoader() registers the loader it builds, and gives it back
+	 * as it is when asked again. A request that unregistered it would leave
+	 * every later one without classes, so it is registered again here.
+	 */
+	private static function keepRegistered($property)
+	{
+		$load = array($property->getValue(null), 'loadClass');
+		if (!is_object($load[0]) or !is_callable($load) or in_array($load, spl_autoload_functions() ?: array(), true)) return;
+		spl_autoload_register($load, true, true);
+		if (class_exists('Q_WebServer_OwnClasses', false)) Q_WebServer_OwnClasses::claim();
+	}
+
 	static function restoreStatics()
 	{
 		if (!self::$taken) return;
 		foreach (self::$snapshot as $cls => $props) {
 			if (isset(self::$processState[$cls])) continue;
+			if (self::isAutoloader($cls)) {
+				if (isset(self::$reflectors[$cls]['loader'])) self::keepRegistered(self::$reflectors[$cls]['loader']);
+				continue;
+			}
 			foreach ($props as $name => $val) {
 				$prop = self::$reflectors[$cls][$name];
 				// A closure in a static is behaviour installed once, never

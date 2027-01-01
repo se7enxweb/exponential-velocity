@@ -430,4 +430,70 @@ class Q_WebServer_State
 		}
 		return self::$code;
 	}
+
+	/** @var array name => array(value in the project's .env, value the process was given or false) */
+	protected static $environmentFile = array();
+
+	/**
+	 * Set the variables of the project's .env. They win over the same names
+	 * in the environment the process was given, which is remembered.
+	 *
+	 * @method environmentFile
+	 * @static
+	 * @param {array} $variables name => value
+	 */
+	static function environmentFile(array $variables)
+	{
+		foreach ($variables as $name => $value) self::$environmentFile[$name] = array($value, getenv($name));
+		self::withoutEnvironmentFile(false);
+	}
+
+	/**
+	 * The environment the process was given, without the project's .env: for
+	 * a server that starts itself again, or a worker that is a program of its
+	 * own. Both read the file again, and must not take its old values for
+	 * given ones.
+	 *
+	 * @method givenEnvironment
+	 * @static
+	 * @return {array}
+	 */
+	static function givenEnvironment()
+	{
+		$env = getenv();
+		if (!is_array($env)) $env = array();
+		foreach (self::$environmentFile as $name => $values) {
+			if (!isset($env[$name]) or $env[$name] !== $values[0]) continue;
+			if ($values[1] === false) unset($env[$name]); else $env[$name] = $values[1];
+		}
+		return $env;
+	}
+
+	/**
+	 * Take what came from the project's .env out of the environment for an
+	 * application that reads its files itself, or put it back. A variable
+	 * that has another value by now was set for this request and stays.
+	 *
+	 * @method withoutEnvironmentFile
+	 * @static
+	 * @param {boolean} $without
+	 */
+	static function withoutEnvironmentFile($without)
+	{
+		foreach (self::$environmentFile as $name => $values) {
+			list($value, $given) = $values;
+			if (!$without) {
+				$_ENV[$name] = $_SERVER[$name] = $value;
+				putenv("$name=$value");
+				continue;
+			}
+			if (getenv($name) === $value) putenv($given === false ? $name : "$name=$given");
+			if (isset($_ENV[$name]) and $_ENV[$name] === $value) {
+				if ($given === false) unset($_ENV[$name]); else $_ENV[$name] = $given;
+			}
+			if (isset($_SERVER[$name]) and $_SERVER[$name] === $value) {
+				if ($given === false) unset($_SERVER[$name]); else $_SERVER[$name] = $given;
+			}
+		}
+	}
 }

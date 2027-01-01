@@ -1568,7 +1568,11 @@ class Q_WebServer_Pool
 			// Keep superglobals and the server's own bookkeeping.
 			$keepGlobals = array('_GET','_POST','_COOKIE','_SERVER','_REQUEST',
 				'_FILES','_ENV','_SESSION','GLOBALS','argv','argc',
-				'_Q_RAW_INPUT');
+				'_Q_RAW_INPUT',
+				// Which files of functions Composer's autoloader has included.
+				// They stay included as long as the process lives, and without
+				// this record it would include them, and declare them, again.
+				'__composer_autoload_files');
 
 			// Applications may keep a global of their own across requests.
 			// A registry populated by an include_once is the case that needs
@@ -1936,12 +1940,16 @@ class Q_WebServer_Pool
 		// The script runs in this function's scope, so whatever it names $e is
 		// in scope here too; the failure is kept under a name of our own.
 		$__qPoolFailure = null;
+		$__qPoolReturned = null;
 		// uopz compat mode: the hooks act from here to the end of the script
 		// (no-op in wrapper mode). See Q_WebServer_Compat::enter().
 		if (class_exists('Q_WebServer_Compat', false)) Q_WebServer_Compat::enter();
 		try {
 			if (isset($req['page'])) $status = self::runPage($req['page']);
-			else include($req['scriptFilename']);
+			else {
+				if (class_exists('Q_WebServer_Compat', false)) Q_WebServer_Compat::onceBegin($req['scriptFilename']);
+				$__qPoolReturned = include($req['scriptFilename']);
+			}
 			// Collect headers from native header() (works in fpm, no-op in CLI)
 			foreach (headers_list() as $h) {
 				if (strpos($h, ':') !== false) {
@@ -2033,7 +2041,10 @@ class Q_WebServer_Pool
 			}
 			$__qPoolFailure = $e;
 		}
-		if (class_exists('Q_WebServer_Compat', false)) Q_WebServer_Compat::leave();
+		if (class_exists('Q_WebServer_Compat', false)) {
+			Q_WebServer_Compat::leave();
+			Q_WebServer_Compat::onceEnd();
+		}
 		if ($__qPoolFailure !== null and self::$streamStarted) {
 			// The status line and part of the body are already with the
 			// client, so an error page can neither replace them nor follow
@@ -2124,6 +2135,10 @@ class Q_WebServer_Pool
 		}
 		self::$responseStreamed = $streamed;   // for writeMsg()
 		if ($streamed and self::$aborted) $body = '';
+		if ($body === '' and $status === 200 and !$streamed and $file === null and is_object($__qPoolReturned)
+		and class_exists('Q_WebServer_Compat', false)) {
+			Q_WebServer_Compat::notRun($req['scriptFilename']);
+		}
 		self::$inRequest = false;
 		self::$streamStarted = false;
 		self::$aborted = false;

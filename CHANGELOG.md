@@ -67,6 +67,30 @@ edited down to what a reader actually needs.
 
 ## Unreleased
 
+### Fixed
+
+- **A front controller that returns the application is run for every request.** Where it includes a file such as
+  `vendor/autoload_runtime.php`, which loads the autoloader, calls the returned closure and exits, every page was an
+  empty 200: the server had loaded the project's autoloader at its start, and a persistent worker had run the file for
+  an earlier request, so `require_once` skipped it. For such entry scripts "once" now means once per request, as with
+  PHP-FPM; nothing changes for any other script. With 0.0.5.3 and older, use `--project-root=none` together with
+  `Q.webserver.forkPerRequest`. See [docs/compatibility.md](docs/compatibility.md).
+- Such an application reads the project's `.env` files itself: what the server had read from `.env` no longer wins over
+  `.env.local` and the others.
+- **Every second POST could end with a 502** in persistent workers, with 0.0.5.3 and older. It happened where a script
+  loads a Composer autoloader with `require` (not `require_once`) that the server has not loaded itself: a second
+  `vendor` directory, or a project started with `--project-root=none`. The worker stopped with "Cannot redeclare class
+  Composer\Autoload\ComposerStaticInit..." at every second request; a GET was run again on another worker and only took
+  longer. The loader is now kept, and registered again when a script has unregistered it.
+- An entry script that returned an object while nothing was printed leaves a line in the log.
+- With `opcache.file_cache` set, the entry of a file whose transform is new is dropped, and only that. Compiles of an
+  older version's transform were used on, so a changed rule had no effect.
+
+### Updated
+
+- The first start after this update transforms the project's files anew, as after every change of the transform's rules,
+  and takes longer than the starts that follow.
+
 ## v0.0.5.3 — persistent workers spend less time checking files, above all with open_basedir
 
 `composer update` is enough: a requirement of `~0.0.5.0` covers this version. No setting has to be changed.

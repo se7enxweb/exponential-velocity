@@ -134,7 +134,7 @@ class Q_WebServer_Watchdog
 			if ($newPid === 0) {
 				// New child becomes the server
 				if (function_exists('pcntl_exec')) {
-					pcntl_exec($phpBinary, array_slice($cmd, 1));
+					pcntl_exec($phpBinary, array_slice($cmd, 1), Q_WebServer_State::givenEnvironment());
 				}
 				// pcntl_exec replaces the process. If we get here, it failed.
 				self::log("pcntl_exec failed, using exec()");

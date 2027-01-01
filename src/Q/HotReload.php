@@ -158,7 +158,7 @@ class Q_HotReload
 		$php = PHP_BINARY;
 
 		if (function_exists('pcntl_exec')) {
-			pcntl_exec($php, $args);
+			pcntl_exec($php, $args, Q_WebServer_State::givenEnvironment());
 			// If pcntl_exec fails, fall through
 		}
 

@@ -2495,7 +2495,7 @@ class Q_WebServer
 			self::console("\n  Reloading (requested)...\n");
 			self::stop();
 			Q_Evented::stop();
-			pcntl_exec(PHP_BINARY, $_SERVER['argv'] ?? array());
+			pcntl_exec(PHP_BINARY, $_SERVER['argv'] ?? array(), Q_WebServer_State::givenEnvironment());
 			return;
 		}
 		if (self::$pool) {
@@ -2546,7 +2546,7 @@ class Q_WebServer
 				// Re-exec with same arguments
 				$args = $_SERVER['argv'] ?? array();
 				if (function_exists('pcntl_exec')) {
-					pcntl_exec(PHP_BINARY, $args);
+					pcntl_exec(PHP_BINARY, $args, Q_WebServer_State::givenEnvironment());
 				}
 			});
 			// Reap zombie children from fork-per-request PHP execution
@@ -7641,9 +7641,13 @@ WORKER;
 					// uopz compat mode: the hooks act only while the script runs.
 					if (class_exists('Q_WebServer_Compat', false)) Q_WebServer_Compat::enter();
 					try {
-						include $scriptPath;
+						if (class_exists('Q_WebServer_Compat', false)) Q_WebServer_Compat::onceBegin($scriptPath);
+						$__qReturned = include $scriptPath;
 					} finally {
-						if (class_exists('Q_WebServer_Compat', false)) Q_WebServer_Compat::leave();
+						if (class_exists('Q_WebServer_Compat', false)) {
+							Q_WebServer_Compat::leave();
+							Q_WebServer_Compat::onceEnd();
+						}
 					}
 				} else {
 					$status = 404;
@@ -7700,6 +7704,10 @@ WORKER;
 			$body = (string) ob_get_contents();
 			@ob_clean();
 			while (@ob_end_clean()) { /* drop any buffers we can */ }
+		}
+		if ($body === '' and $status === 200 and isset($__qReturned) and is_object($__qReturned)
+		and class_exists('Q_WebServer_Compat', false)) {
+			Q_WebServer_Compat::notRun($scriptPath);
 		}
 		self::$_capturedOutput = '';
 		@header_remove();

@@ -35,6 +35,11 @@ function hasTarget($source)
 	$p = new ReflectionProperty('Q_WebServer_Compat', 'replacements');
 	$p->setAccessible(true);
 	$names = $p->getValue();
+	// The once-includes that are handed to onceDue().
+	$m = new ReflectionMethod('Q_WebServer_Compat', 'onceSites');
+	if (PHP_VERSION_ID < 80100) $m->setAccessible(true);
+	$sites = $m->invoke(null, token_get_all($source));
+	if ($sites['start']) return true;
 	foreach (token_get_all($source) as $t) {
 		if (!is_array($t)) continue;
 		if ($t[0] === T_EXIT) return true;
@@ -80,6 +85,9 @@ check('a class with no target skips it',
 check('a call to a method of the same name in a string skips it',
 	skip("<?php\n\$x = 'header(';\n"), true);
 
+check('class files behind a plain require_once skip it',
+	skip("<?php\n// the base class\nrequire_once 'a.php'; /* and */ require_once(__DIR__ . \"/{\$b}.php\");\nif (\$x) include_once 'c.php';\nclass A { function f() { require_once 'd.php'; return \"}\"; } }\n"), true);
+
 // ── Code the transform changes: never skipped ────────────────────────────
 
 $mustNot = array(
@@ -105,6 +113,14 @@ $mustNot = array(
 	'unterminated comment'     => "<?php\nexit; /* x",
 	'backtick'                 => "<?php\n\$a = `ls \$x`; exit;",
 	'session_start'            => "<?php\nsession_start();",
+	'once, value assigned'     => "<?php\n\$l = require_once 'a.php';",
+	'once, value in a call'    => "<?php\nf(include_once 'a.php');",
+	'once, value after a cast' => "<?php\nfunction f(\$a) { return (bool) require_once \$a; }",
+	'once, value returned'     => "<?php\nfunction f() { return/* x */require_once 'a.php'; }",
+	'once, value after a comment' => "<?php\n\$l = // the loader; here\n require_once 'a.php';",
+	'once and a return'        => "<?php\nrequire_once 'a.php';\nreturn function () { return 1; };",
+	'once and a return after a brace in a string' => "<?php\nrequire_once 'a.php'; \$a = \"{\"; \$b = \"{\$c['x']}\";\nreturn new A;",
+	'once and a return in a namespace block' => "<?php\nnamespace A\\B { require_once 'a.php'; return new C; }",
 	'file_exists'              => "<?php\nif (file_exists(\$f)) {}",
 );
 foreach ($mustNot as $label => $source) {

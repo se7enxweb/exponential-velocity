@@ -942,6 +942,10 @@ class Q_WebServer_Compat
 			}
 		}
 		self::$requestEnvVars = array();
+		if (self::$onceEnvironment) {
+			self::$onceEnvironment = false;
+			Q_WebServer_State::withoutEnvironmentFile(false);
+		}
 
 		// ── Restore ini values changed during this request ──
 		foreach (self::$requestIniChanges as $key => $oldValue) {
@@ -1039,7 +1043,8 @@ class Q_WebServer_Compat
 			if ($cached !== null) return $cached === false ? $source : $cached;
 		}
 
-		if (self::cannotNeedTransform($source)) {
+		$code = self::codeOnly($source);
+		if ($code !== null and !self::mayNeedTransform($code)) {
 			return $source;
 		}
 
@@ -1047,6 +1052,7 @@ class Q_WebServer_Compat
 		$count = count($tokens);
 		$out = '';
 		$changed = false;
+		$once = (!$keepExit and self::onceMayMatter($code, $source)) ? self::onceSites($tokens) : array();
 
 		// foreach, not for ($i = 0; ...; $i++): PHP 8.2 and 8.3's function JIT
 		// (opcache.jit=1235, which setup-php and some hosts turn on) restarted
@@ -1057,6 +1063,14 @@ class Q_WebServer_Compat
 		// call; PHP 8.4's JIT, tracing mode and no JIT were never affected.
 		// $i is only read in the body, so the two loops are the same.
 		foreach ($tokens as $i => $token) {
+
+			// A once-include of a request's hand-over: see onceDue().
+			if (isset($once['end'][$i])) $out .= $once['end'][$i];
+			if (isset($once['start'][$i])) {
+				$out .= '(\\Q_WebServer_Compat::onceDue(';
+				$changed = true;
+				continue;
+			}
 
 			if (!is_array($token)) {
 				$out .= $token;
@@ -1229,8 +1243,18 @@ class Q_WebServer_Compat
 	 */
 	static function cannotNeedTransform($source)
 	{
+		$code = self::codeOnly($source);
+		return $code !== null and !self::mayNeedTransform($code);
+	}
+
+	/**
+	 * A source without its comments and single-quoted strings.
+	 * @return {string|null} null: only the tokenizer can tell what is code
+	 */
+	private static function codeOnly($source)
+	{
 		if (!preg_match('~\A<\?php\s~i', $source) or strpos($source, '<<<') !== false) {
-			return false;
+			return null;
 		}
 		$code = preg_replace(
 			'~\'[^\'\\\\]*+(?:\\\\.[^\'\\\\]*+)*+\''              // 'single-quoted'
@@ -1238,10 +1262,15 @@ class Q_WebServer_Compat
 			. '|(?://|#(?!\[))[^\r\n?]*+(?:\?(?!>)[^\r\n?]*+)*+'     // line comment, to the end of the line or a closing tag
 			. '|("[^"\\\\]*+(?:\\\\.[^"\\\\]*+)*+"'                  // "double", kept
 			. '|`[^`\\\\]*+(?:\\\\.[^`\\\\]*+)*+`)~s',               // `backtick`, kept
-			'$1', $source);
-		if (!is_string($code) or strpos($code, '?>') !== false) {
-			return false;
-		}
+			' $1', $source);
+		return (is_string($code) and strpos($code, '?>') === false) ? $code : null;
+	}
+
+	/** Whether the transform may change something; $code of codeOnly(). */
+	private static function mayNeedTransform($code)
+	{
+		// A once-include that may belong to a request's hand-over (onceSites()).
+		if (self::onceMayMatter($code)) return true;
 		if (self::$needleRegex === null) {
 			$words = array('exit', 'die');
 			foreach (array_keys(self::$replacements) as $name) {
@@ -1249,8 +1278,43 @@ class Q_WebServer_Compat
 			}
 			self::$needleRegex = '~\b(?:' . implode('|', $words) . ')\b~i';
 		}
-		$found = preg_match(self::$needleRegex, $code);
-		return $found === 0;
+		return preg_match(self::$needleRegex, $code) !== 0;
+	}
+
+	/**
+	 * Whether onceSites() may find something in a file, without reading it
+	 * token by token: a class file behind a plain "require_once ...;" is the
+	 * usual case, and there are hundreds of them in one project. In doubt the
+	 * answer is true.
+	 *
+	 * @param {string|null} $code of codeOnly()
+	 * @param {string} [$source] the file, for a $code of null
+	 * @return {boolean} false: there is no once-include for onceSites()
+	 */
+	private static function onceMayMatter($code, $source = '')
+	{
+		if ($code === null) return stripos($source, '_once') !== false;
+		if (stripos($code, '_once') === false) return false;
+		$found = preg_match_all('~\b(?:require|include)_once\b~i', $code, $m, PREG_OFFSET_CAPTURE);
+		if (!$found) return $found === false;
+		foreach ($m[0] as $match) {
+			// Not a statement of its own: its value may be used.
+			$before = rtrim(substr($code, max(0, $match[1] - 200), min(200, $match[1])));
+			if ($before === '' or strpos(';{})', substr($before, -1)) === false
+			and !preg_match('~\A<\?php\z~i', $before)) return true;
+			// "(bool) require_once": a cast, not the end of a condition.
+			if (preg_match('~\(\s*\w+\s*\)\z~', $before)) return true;
+		}
+		// A return outside of every block. The braces of a namespace are none.
+		if (preg_match('~\bnamespace\b[^;{(]*\{~i', $code)) return true;
+		if (!preg_match_all('~(?:"[^"\\\\]*+(?:\\\\.[^"\\\\]*+)*+"|`[^`\\\\]*+(?:\\\\.[^`\\\\]*+)*+`)(*SKIP)(*F)|[{}]|\breturn\b~is', $code, $m)) return preg_last_error() !== 0;
+		$depth = 0;
+		foreach ($m[0] as $match) {
+			if ($match === '{') $depth++;
+			elseif ($match === '}') $depth = max(0, $depth - 1);
+			elseif ($depth === 0) return true;
+		}
+		return false;
 	}
 
 	/** @var string|null cannotNeedTransform()'s search for the words the transform changes */
@@ -1283,6 +1347,256 @@ class Q_WebServer_Compat
 			$status = 0;
 		}
 		throw new Q_WebServer_ExitSignal((int) $status);
+	}
+
+	/**
+	 * The once-includes of a file which the transform hands to onceDue(): those
+	 * at the top level of a file that itself returns a value at its top level
+	 * (an entry script handing its application over to the file it includes),
+	 * and those whose own value is used ("$loader = require_once ...").
+	 * Anything else stays as it is written.
+	 *
+	 * @method onceSites
+	 * @static
+	 * @param {array} $tokens of token_get_all()
+	 * @return {array} "start": index of the keyword => true; "end": index of
+	 *  the token behind the expression => what to write before that token
+	 */
+	private static function onceSites(array $tokens)
+	{
+		$sites = array('start' => array(), 'end' => array());
+		$found = array();
+		$returns = $namespace = false;
+		$depth = 0;
+		$prev = null;
+		foreach ($tokens as $i => $t) {
+			$id = is_array($t) ? $t[0] : $t;
+			if ($id === T_WHITESPACE or $id === T_COMMENT or $id === T_DOC_COMMENT) continue;
+			if ($id === T_NAMESPACE) $namespace = true;
+			if ($id === '{' and $namespace) { $namespace = false; $prev = $id; continue; }   // still the top level
+			if ($id === ';' or $id === '(') $namespace = false;
+			if ($id === '{' or $id === T_CURLY_OPEN or $id === T_DOLLAR_OPEN_CURLY_BRACES) $depth++;
+			elseif ($id === '}') $depth = max(0, $depth - 1);
+			elseif ($id === T_REQUIRE_ONCE or $id === T_INCLUDE_ONCE) {
+				$statement = in_array($prev, array(null, ';', '{', '}', ')', T_ELSE, T_DO, T_OPEN_TAG), true);
+				$found[$i] = array($id, $depth === 0, !$statement);
+			} elseif ($id === T_RETURN and $depth === 0) {
+				for ($n = $i + 1; isset($tokens[$n]) and is_array($tokens[$n])
+					and in_array($tokens[$n][0], array(T_WHITESPACE, T_COMMENT, T_DOC_COMMENT), true); $n++);
+				if (isset($tokens[$n]) and $tokens[$n] !== ';') $returns = true;
+			}
+			$prev = $id;
+		}
+		foreach ($found as $i => $f) {
+			if (!($f[2] or ($returns and $f[1]))) continue;
+			// To the end of the expression: these keywords bind weaker than
+			// every operator but "and", "or" and "xor".
+			$level = $ternary = 0;
+			for ($n = $i + 1; isset($tokens[$n]); $n++) {
+				$id = is_array($tokens[$n]) ? $tokens[$n][0] : $tokens[$n];
+				// One inside another is left alone.
+				if ($id === T_REQUIRE_ONCE or $id === T_INCLUDE_ONCE) continue 2;
+				if ($id === '(' or $id === '[' or $id === '{' or $id === T_CURLY_OPEN
+				or $id === T_DOLLAR_OPEN_CURLY_BRACES) $level++;
+				elseif ($level > 0) { if ($id === ')' or $id === ']' or $id === '}') $level--; }
+				elseif ($id === '?') $ternary++;
+				elseif ($id === ':' and $ternary-- > 0) continue;
+				elseif (in_array($id, array(';', ',', ')', ']', '}', ':', T_CLOSE_TAG,
+					T_LOGICAL_AND, T_LOGICAL_OR, T_LOGICAL_XOR), true)) break;
+			}
+			if (!isset($tokens[$n])) continue;
+			$sites['start'][$i] = true;
+			$sites['end'][$n] = ') ? require \\Q_WebServer_Compat::oncePath() : '
+				. ($f[0] === T_REQUIRE_ONCE ? 'require_once' : 'include_once')
+				. ' \\Q_WebServer_Compat::oncePath())';
+		}
+		return $sites;
+	}
+
+	/** @var array|null files this process had included when the request began, for a request that hands over; else null */
+	private static $onceBefore = null;
+	/** @var bool the variables of the project's .env are taken out for this request */
+	private static $onceEnvironment = false;
+	/** @var string the file named by the once-include being decided */
+	private static $oncePath = '';
+	/** @var array file => array(mtime, size, whether it can run again) */
+	private static $onceAgain = array();
+
+	/**
+	 * A request begins. An entry script that returns a value at its top level
+	 * hands it over to the file it includes, which runs it: it includes that
+	 * file with require_once, which then includes the script again. That file
+	 * runs once per request where every request has a process of its own. Here
+	 * the process may have run it for an earlier request, or loaded the
+	 * autoloader at the start of the server; PHP then skips it, nothing runs
+	 * the application, and the answer is an empty 200. For such a request
+	 * "once" is counted from here (onceDue()); for every other script nothing
+	 * changes.
+	 *
+	 * @method onceBegin
+	 * @static
+	 * @param {string} $script the entry script
+	 */
+	static function onceBegin($script)
+	{
+		self::$onceBefore = self::handsOver($script) ? array_flip(get_included_files()) : null;
+		if (self::$onceBefore === null) return;
+		self::ownCompile($script);
+		// What the server read from the project's .env is no environment of the
+		// process: this application reads its files itself, and lets what is
+		// set already win over them (.env.local over .env, and so on).
+		// Put back in resetRequestState(), after its shutdown functions.
+		if (class_exists('Q_WebServer_State', false)) {
+			Q_WebServer_State::withoutEnvironmentFile(true);
+			self::$onceEnvironment = true;
+		}
+	}
+
+	/**
+	 * The request has ended.
+	 * @method onceEnd
+	 * @static
+	 */
+	static function onceEnd()
+	{
+		self::$onceBefore = null;
+	}
+
+	/**
+	 * An entry script returned an object instead of running it and printed
+	 * nothing: no code ran the application. That is an empty 200 for the
+	 * visitor, and nothing else would say why. One line per script and process.
+	 *
+	 * @method notRun
+	 * @static
+	 * @param {string} $script
+	 */
+	static function notRun($script)
+	{
+		if (isset(self::$notRun[$script])) return;
+		self::$notRun[$script] = true;
+		error_log("$script returned an object and printed nothing: the file it includes to run the application did not run it,"
+			. ' so the answer is empty (see "Entry scripts that return the application" in docs/compatibility.md)');
+	}
+
+	/** @var array scripts notRun() has reported */
+	private static $notRun = array();
+
+	/**
+	 * Whether a script has a once-include and returns a value at its top level.
+	 * @method handsOver
+	 * @static
+	 * @param {string} $script
+	 * @return {boolean}
+	 */
+	static function handsOver($script)
+	{
+		return self::onceFacts($script)[2];
+	}
+
+	/**
+	 * Whether a once-include is to run its file again: this request hands over,
+	 * the file was included before the request began and not yet in it, and it
+	 * declares no function, class or constant, which PHP refuses twice.
+	 *
+	 * @method onceDue
+	 * @static
+	 * @param {string} $path as the script gave it
+	 * @return {boolean}
+	 */
+	static function onceDue($path)
+	{
+		self::$oncePath = $path;
+		if (self::$onceBefore === null or !is_string($path)) return false;
+		$real = realpath($path);
+		if ($real === false) return false;
+		if (!isset(self::$onceBefore[$real])) {
+			self::ownCompile($real);
+			return false;
+		}
+		unset(self::$onceBefore[$real]);
+		return self::onceFacts($real, true)[3];
+	}
+
+	/**
+	 * Before a file of the hand-over is included for the first time in this
+	 * process: its compile is one of this version (dropCompile()). The walk of
+	 * prewarm() does this for the files it reaches, before the server starts.
+	 */
+	private static function ownCompile($path)
+	{
+		if (isset(self::$ownCompile[$path]) or isset(self::$transformCache[$path])
+		or (string) ini_get('opcache.file_cache') === '') return;
+		self::$ownCompile[$path] = true;
+		$source = @file_get_contents($path);
+		if (is_string($source) and self::transformSource($source) !== $source) self::dropCompile($path);
+	}
+
+	/** @var array files ownCompile() has looked at */
+	private static $ownCompile = array();
+
+	/**
+	 * The file onceDue() was asked about.
+	 * @method oncePath
+	 * @static
+	 * @return {string}
+	 */
+	static function oncePath()
+	{
+		return self::$oncePath;
+	}
+
+	/**
+	 * What a file's source says: its mtime and size, whether it hands over,
+	 * whether it can run a second time in one process (null: not asked for).
+	 */
+	private static function onceFacts($file, $again = false)
+	{
+		$stat = @stat($file);
+		if (!$stat) return array(0, 0, false, false);
+		$known = isset(self::$onceAgain[$file]) ? self::$onceAgain[$file] : null;
+		if ($known and $known[0] === $stat['mtime'] and $known[1] === $stat['size']
+		and !($again and $known[3] === null) and !self::isRacy($stat['mtime'])) return $known;
+		$source = @file_get_contents($file);
+		$hands = is_string($source) && self::onceMayMatter(self::codeOnly($source), $source);
+		// null: not looked at, only onceDue() asks.
+		$facts = array($stat['mtime'], $stat['size'], false, $again ? false : null);
+		if (is_string($source) and ($hands or $again)) {
+			$again = true;
+			$tokens = token_get_all($source);
+			$depth = 0;
+			$once = $returns = $namespace = false;
+			$prev = null;
+			$count = count($tokens);
+			foreach ($tokens as $i => $t) {
+				$id = is_array($t) ? $t[0] : $t;
+				if ($id === T_WHITESPACE or $id === T_COMMENT or $id === T_DOC_COMMENT) continue;
+				if ($id === T_NAMESPACE) $namespace = true;
+				if ($id === '{' and $namespace) { $namespace = false; $prev = $id; continue; }   // still the top level
+				if ($id === ';' or $id === '(') $namespace = false;
+				if ($id === '{' or $id === T_CURLY_OPEN or $id === T_DOLLAR_OPEN_CURLY_BRACES) $depth++;
+				elseif ($id === '}') $depth = max(0, $depth - 1);
+				elseif (($id === T_REQUIRE_ONCE or $id === T_INCLUDE_ONCE) and $depth === 0) $once = true;
+				elseif ($id === T_RETURN and $depth === 0) {
+					for ($n = $i + 1; $n < $count and is_array($tokens[$n])
+						and in_array($tokens[$n][0], array(T_WHITESPACE, T_COMMENT, T_DOC_COMMENT), true); $n++);
+					if ($n < $count and $tokens[$n] !== ';') $returns = true;
+				} elseif ($id === T_FUNCTION or $id === T_CLASS or $id === T_INTERFACE or $id === T_TRAIT
+				or $id === T_CONST or (defined('T_ENUM') and $id === T_ENUM)) {
+					// Not a closure, not Name::class, not new class, not "use function".
+					for ($n = $i + 1; $n < $count and (!is_array($tokens[$n])
+						? $tokens[$n] === '&'
+						: ($tokens[$n][0] === T_WHITESPACE or $tokens[$n][1] === '&')); $n++);
+					$named = ($n < $count and is_array($tokens[$n]) and $tokens[$n][0] === T_STRING);
+					if ($named and $prev !== T_DOUBLE_COLON and $prev !== T_NEW and $prev !== T_USE) $again = false;
+				}
+				$prev = $id;
+			}
+			$facts[2] = ($hands and $once and $returns);
+			$facts[3] = $again;
+		}
+		if (count(self::$onceAgain) > 200) self::$onceAgain = array();
+		return self::$onceAgain[$file] = $facts;
 	}
 
 	/**
@@ -1436,7 +1750,7 @@ class Q_WebServer_Compat
 	 * cache has to be able to say "I was written by a different transformer"
 	 * and be ignored wholesale.
 	 */
-	const PREWARM_FORMAT = 5;
+	const PREWARM_FORMAT = 6;
 
 	/** Resolved path of the persisted pre-warm file, or null. */
 	private static $persistPath = false;
@@ -1457,6 +1771,24 @@ class Q_WebServer_Compat
 			if ($hash === '') $hash = sha1(serialize(self::$replacements));
 		}
 		return $hash;
+	}
+
+	/**
+	 * Drop what OPcache has compiled of a file that is transformed, also on the
+	 * disk (opcache.file_cache): found again there by the file's path and time
+	 * alone, it may be a compile of what an older version of the server made of
+	 * the source, or of the source as it is. Only that file's entry is dropped;
+	 * the directory may belong to other programs too.
+	 *
+	 * @method dropCompile
+	 * @static
+	 * @param {string} $path resolved path of a file the transform changes
+	 */
+	private static function dropCompile($path)
+	{
+		static $on = null;
+		if ($on === null) $on = (string) ini_get('opcache.file_cache') !== '' && function_exists('opcache_invalidate');
+		if ($on) @opcache_invalidate($path, true);
 	}
 
 	/** How many entries the last prewarm() took from disk instead of redoing. */
@@ -1689,6 +2021,7 @@ class Q_WebServer_Compat
 			$source = file_get_contents($path);
 			if ($source === false) continue;
 			$transformed = self::transformSource($source, $path);
+			if ($transformed !== $source) self::dropCompile($path);
 			$fresh[$path] = array(
 				// A file that transforms to itself stores a sentinel, so that
 				// at request time it costs neither a disk read nor a

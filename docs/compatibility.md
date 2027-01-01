@@ -35,6 +35,26 @@ The transform rewrites PHP source as it is included through the server's `file:/
 
 Such code gets PHP's own `header()`, which does nothing under the CLI SAPI. Use `Q_Response::header()` there, or route the script to `php-cgi`.
 
+## Entry scripts that return the application
+
+Some front controllers do not run anything themselves. They include a file with `require_once` and return a closure; the included file loads the autoloader, includes the front controller again for the closure, calls it and exits:
+
+```php
+require_once dirname(__DIR__).'/vendor/autoload_runtime.php';
+
+return function (array $context) { ... };
+```
+
+Such a file begins by asking whether the autoloader is loaded already (`if (true === (require_once __DIR__.'/autoload.php')) return;`), which holds for no request of PHP-FPM, but for every one here: the server loads the project's autoloader when it starts, and a persistent worker has loaded both files for its first request. For an entry script that returns a value at its top level, a once-include therefore counts from the beginning of the request: a file included before it runs again and gives its value, as long as it declares no function, class or constant (PHP refuses those twice). Every other script keeps PHP's own meaning.
+
+Such an application also reads the project's `.env` files itself, and a variable that is set already wins over them. The server reads `.env` alone when it starts (not `.env.local` and the like), so for these requests what came from it is taken out of the environment again. They are back for the next script. So for these applications a variable the server process was given wins over the same name in `.env`, as their framework has it; for every other script the value in `.env` wins, as before.
+
+This is done by the source transform, so not with `Q.compat.skipSourceCodeTransform` and not in uopz mode. When an entry script returned an object and nothing was printed, the server says so in its log, once per script and process.
+
+The transform's results are kept in memory and in the pre-warm file, and both are discarded when an update changes the rules. OPcache can also keep compiles on the disk (`opcache.file_cache`, off unless it is set), found again by a file's path and time alone. The server drops the entry of each file that it transforms anew, and touches nothing else in that directory. Files that the pre-warm walk does not reach (above the document root with `--project-root=none`, or past its time budget) are the exception, except for the files of such a hand-over: empty the directory after an update then. Do not share it with PHP-FPM for the same project: PHP-FPM must not run compiles of transformed files.
+
+**Version 0.0.5.3 and older** answer every page of such a project with an empty 200: start those with `--project-root=none` and `Q.webserver.forkPerRequest` set to `true`, both together.
+
 ## Setting headers, status codes and cookies
 
 **Use `Q_Response`.** It works in both standalone and `--app` mode and has the same signature as PHP's built-in `header()`:
