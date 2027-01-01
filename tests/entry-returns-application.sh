@@ -85,6 +85,7 @@ if (true === (require_once __DIR__.'/autoload.php') || empty($_SERVER['SCRIPT_FI
 // The application reads its own files, and what is set already wins.
 foreach (array('.env.local', '.env') as $file) {
     foreach (parse_ini_file(dirname(__DIR__) . '/' . $file) as $name => $value) {
+        if (isset($_SERVER[$name]) and !isset($_ENV[$name])) $_ENV[$name] = $_SERVER[$name];
         if (!isset($_ENV[$name]) and !isset($_SERVER[$name])) { $_ENV[$name] = $_SERVER[$name] = $value; putenv("$name=$value"); }
     }
 }
@@ -108,6 +109,12 @@ class Kernel {
         if (isset($_GET['nothing'])) return 0;
         if (isset($_GET['env'])) {
             foreach (array('SECRET', 'NAME', 'GIVEN', 'EXTRA') as $n) echo $_ENV["QTEST_$n"] ?? '-', '/', getenv("QTEST_$n") ?: '-', ' ';
+            return 0;
+        }
+        if (isset($_GET['server'])) {
+            foreach (array('QTEST_GIVEN', 'HTTPS', 'HTTP_QTEST', 'HTTP_HOST', 'REMOTE_ADDR', 'CONTENT_TYPE', 'REQUEST_URI',
+                'QUERY_STRING', 'PATH_INFO', 'AUTH_TYPE', 'PHP_AUTH_USER', 'SERVER_NAME', 'QTEST_LEFT') as $n) echo $_SERVER[$n] ?? 'none', ' ';
+            $_SERVER['QTEST_LEFT'] = 'left';
             return 0;
         }
         if (isset($_GET['throw'])) throw new RuntimeException('on purpose');
@@ -151,6 +158,12 @@ PHP
 echo ready > "$P/public/ready.txt"
 printf 'QTEST_SECRET=\nQTEST_NAME=file\nQTEST_GIVEN=file\n' > "$P/.env"
 export QTEST_GIVEN=process
+# Names of a request in the environment of the process: never the request's.
+export HTTPS=on HTTP_QTEST=process HTTP_HOST=process REMOTE_ADDR=process CONTENT_TYPE=process \
+    REQUEST_URI=/process QUERY_STRING=process PATH_INFO=/process AUTH_TYPE=process PHP_AUTH_USER=process SERVER_NAME=process
+cat > "$P/public/server.php" <<'PHP'
+<?php echo json_encode(array_intersect_key($_SERVER, array_flip(array('QTEST_GIVEN', 'QTEST_LEFT', 'HTTPS', 'HTTP_QTEST', 'AUTH_TYPE', 'PHP_AUTH_USER', 'CONTENT_TYPE'))));
+PHP
 cat > "$P/public/env.php" <<'PHP'
 <?php foreach (array('SECRET', 'NAME', 'GIVEN', 'EXTRA') as $n) echo '[', $_ENV["QTEST_$n"] ?? 'none', '/', getenv("QTEST_$n"), ']';
 PHP
@@ -211,6 +224,13 @@ run() {
     case "$*" in *--project-root=none*) plain="[none/][none/][process/process][none/] 200";; esac
     case "$(php_env)" in *E*) ;; *) case "$*" in *--project-root=none*) plain="[none/][none/][none/process][none/] 200";; esac;; esac
     is "another script has the project's .env" "$(get "$U/env.php"),$(get "$U/index.php?env=1"),$(get "$U/env.php")" "$plain,$env,$plain"
+    local host="127.0.0.1:$PORT"
+    local names="process none none $host 127.0.0.1 none /index.php?server=1 server=1  none none 127.0.0.1 none  200"
+    is "the process's variables, but none of a request's names" "$(get "$U/index.php?server=1")" "$names"
+    is "nothing of it in another script" "$(get "$U/server.php")" "[] 200"
+    is "nor in the next request" "$(get "$U/index.php?server=1")" "$names"
+    is "a request's own values" "$(get -u me:x -H 'QTest: client' -H 'Content-Type: text/x' "$U/index.php?server=1")" \
+        "process none client $host 127.0.0.1 text/x /index.php?server=1 server=1  none me 127.0.0.1 none  200"
     is "an uncaught error" "$(get -o /dev/null "$U/index.php?throw=1")" " 500"
     is "and the script after it" "$(get "$U/env.php")" "$plain"
     is "exit in a function" "$(get "$U/index.php?exit=1")" "left 200"
@@ -241,22 +261,23 @@ run "no project loaded, one persistent worker" --workers=1 --preset=symfony --pr
 run "no project loaded, a process per request" --workers=1 --project-root=none --config="$TMP/fork.json"
 
 # Compiles an older version left on the disk: here those of the source as it
-# is, which a server without the transform wrote.
+# is, which a server without the transform wrote. Without the JIT: with it PHP
+# writes no such files.
 echo "-- OPcache's files of an older version"
-if "$PHP" -d opcache.enable=1 -d opcache.enable_cli=1 -d opcache.file_cache="$TMP" -r 'exit(($s = @opcache_get_status(false)) && $s["opcache_enabled"] ? 0 : 1);' 2>/dev/null; then
+if "$PHP" -d opcache.enable=1 -d opcache.enable_cli=1 -d opcache.jit=disable -d opcache.file_cache="$TMP" -r 'exit(($s = @opcache_get_status(false)) && $s["opcache_enabled"] ? 0 : 1);' 2>/dev/null; then
     # The directory is not the server's alone: a file that is no compile, and
     # the entry of a script the server has nothing to do with.
     mkdir "$TMP/opcache"
     echo keep > "$TMP/opcache/foreign"
     echo '<?php exit(0);' > "$TMP/other.php"
     touch -d '1 hour ago' "$TMP/other.php"
-    "$PHP" -d opcache.enable=1 -d opcache.enable_cli=1 -d opcache.file_cache="$TMP/opcache" "$TMP/other.php"
+    "$PHP" -d opcache.enable=1 -d opcache.enable_cli=1 -d opcache.jit=disable -d opcache.file_cache="$TMP/opcache" "$TMP/other.php"
     is "the entry of another script" "$(find "$TMP/opcache" -name 'other.php.bin' | wc -l | tr -d ' ')" "1"
     find "$P" -name '*.php' -exec touch -d '1 hour ago' {} +
     echo '{"Q":{"compat":{"skipSourceCodeTransform":true}}}' > "$TMP/skip.json"
     for config in "$TMP/skip.json" "$TMP/none.json"; do
         [ -f "$config" ] || echo '{}' > "$config"
-        "$PHP" -d opcache.enable=1 -d opcache.enable_cli=1 -d opcache.file_cache="$TMP/opcache" "$WS/sbin/qbixserver.php" \
+        "$PHP" -d opcache.enable=1 -d opcache.enable_cli=1 -d opcache.jit=disable -d opcache.file_cache="$TMP/opcache" "$WS/sbin/qbixserver.php" \
             --root="$P/public" --port="$PORT" --workers=1 --config="$config" >"$TMP/server.log" 2>&1 </dev/null &
         SERVER=$!
         for _ in $(seq 1 100); do

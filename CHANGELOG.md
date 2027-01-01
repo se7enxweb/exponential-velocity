@@ -76,7 +76,8 @@ edited down to what a reader actually needs.
   PHP-FPM; nothing changes for any other script. With 0.0.5.3 and older, use `--project-root=none` together with
   `Q.webserver.forkPerRequest`. See [docs/compatibility.md](docs/compatibility.md).
 - Such an application reads the project's `.env` files itself: what the server had read from `.env` no longer wins over
-  `.env.local` and the others.
+  `.env.local` and the others. A variable the server process was given wins over all of them, also where `variables_order`
+  leaves `$_ENV` empty, as with PHP-FPM where it hands its environment on (`clear_env = no`, or `env[...]` lines).
 - **Every second POST could end with a 502** in persistent workers, with 0.0.5.3 and older. It happened where a script
   loads a Composer autoloader with `require` (not `require_once`) that the server has not loaded itself: a second
   `vendor` directory, or a project started with `--project-root=none`. The worker stopped with "Cannot redeclare class

@@ -1413,6 +1413,9 @@ class Q_WebServer_Compat
 		return $sites;
 	}
 
+	/** Names in $_SERVER that are the request's, or the server's about it. */
+	const REQUEST_NAMES = '~^(?:(?:HTTP|REQUEST|REMOTE|CONTENT|SERVER|SCRIPT|DOCUMENT|QUERY|GATEWAY|REDIRECT|ORIG|SSL|PHP_AUTH)_|(?:HTTPS|AUTH_TYPE|PATH_INFO|PATH_TRANSLATED|PHP_SELF|argv|argc)$)~i';
+
 	/** @var array|null files this process had included when the request began, for a request that hands over; else null */
 	private static $onceBefore = null;
 	/** @var bool the variables of the project's .env are taken out for this request */
@@ -1449,6 +1452,16 @@ class Q_WebServer_Compat
 		if (class_exists('Q_WebServer_State', false)) {
 			Q_WebServer_State::withoutEnvironmentFile(true);
 			self::$onceEnvironment = true;
+		}
+		// Where PHP-FPM hands its environment on (clear_env = no, or env[...]
+		// lines), $_SERVER has it, whatever variables_order says of $_ENV;
+		// there the application finds it and lets it win over its files. The
+		// worker has emptied $_SERVER of it, and does so again before the next
+		// request. Never a name that tells of a request: one that is not set
+		// is not set by this request.
+		foreach (getenv() as $name => $value) {
+			if (isset($_SERVER[$name]) or preg_match(self::REQUEST_NAMES, $name)) continue;
+			$_SERVER[$name] = $value;
 		}
 	}
 
