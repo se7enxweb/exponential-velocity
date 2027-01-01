@@ -105,12 +105,13 @@ check('and for every other script', require $use, array(true));
 // The project's .env in the environment.
 require_once dirname(__DIR__) . '/src/Q/WebServer/State.php';
 putenv('ONCE_GIVEN=process');
+putenv('ONCE_OTHER=kept');
 Q_WebServer_State::environmentFile(array('ONCE_GIVEN' => 'file', 'ONCE_NEW' => ''));
 $now = function () { return array(getenv('ONCE_GIVEN'), getenv('ONCE_NEW'), $_ENV['ONCE_NEW'] ?? null); };
 check('.env wins over a variable of the process', $now(), array('file', '', ''));
 $given = Q_WebServer_State::givenEnvironment();
 check('a server that starts itself again gets what this one was given',
-	array($given['ONCE_GIVEN'], isset($given['ONCE_NEW']), isset($given['PATH'])), array('process', false, getenv('PATH') !== false));
+	array($given['ONCE_GIVEN'], isset($given['ONCE_NEW']), $given['ONCE_OTHER'] ?? null), array('process', false, 'kept'));
 Q_WebServer_State::withoutEnvironmentFile(true);
 check('taken out', $now(), array('process', false, null));
 Q_WebServer_State::withoutEnvironmentFile(false);
