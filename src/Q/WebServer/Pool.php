@@ -1721,33 +1721,11 @@ class Q_WebServer_Pool
 		}
 
 		// ── Reset ALL superglobals to prevent cross-request leaks ──
-		// $_SERVER: strip all HTTP_* headers and app-injected keys from
-		// the previous request, then repopulate from this request only.
-		foreach (array_keys($_SERVER) as $k) {
-			if (strncmp($k, 'HTTP_', 5) === 0) unset($_SERVER[$k]);
-		}
-		unset($_SERVER['CONTENT_TYPE'], $_SERVER['CONTENT_LENGTH']);
-		// Remove any keys the previous script injected
-		$_serverKeep = array('PATH','HOME','LANG','USER','SHELL','TERM',
-			'SHLVL','_','SERVER_SOFTWARE','GATEWAY_INTERFACE',
-			'REQUEST_SCHEME','HTTPS','PHP_SELF','argv','argc');
-		// Of the REQUEST_* keys only those the server sets itself survive:
-		// a key a script added under that prefix (a request filter's verdict,
-		// for instance) belongs to its request and must not reach the next one.
-		$_serverRequestKeys = array('REQUEST_METHOD','REQUEST_URI','REQUEST_SCHEME',
-			'REQUEST_TIME','REQUEST_TIME_FLOAT');
-		foreach (array_keys($_SERVER) as $k) {
-			if (!in_array($k, $_serverKeep, true)
-				&& !in_array($k, $_serverRequestKeys, true)
-				&& strncmp($k, 'SERVER_', 7) !== 0
-				&& strncmp($k, 'SCRIPT_', 7) !== 0
-				&& strncmp($k, 'DOCUMENT_', 9) !== 0
-				&& strncmp($k, 'REMOTE_', 7) !== 0
-				&& strncmp($k, 'QUERY_', 6) !== 0
-			) {
-				unset($_SERVER[$k]);
-			}
-		}
+		// $_SERVER: this process's own few, as they were when the server
+		// started, and nothing else. Every other name belongs to a request: the
+		// server sets its own anew below, and one a script has set, whatever it
+		// begins with, ends with the request it was set in.
+		$_SERVER = Q_WebServer_State::processVariables();
 
 		$_SERVER['REQUEST_METHOD'] = $req['method'];
 		$_SERVER['REQUEST_URI'] = $req['uri'];

@@ -431,6 +431,29 @@ class Q_WebServer_State
 		return self::$code;
 	}
 
+	/** @var array|null what $_SERVER held of this process itself when the server started */
+	protected static $processVariables = null;
+
+	/**
+	 * What $_SERVER holds of the process itself, in every request the same:
+	 * as it was before any code of the project ran, and a name in the
+	 * project's .env with the value it has there. The server asks for it
+	 * first when it starts, which is when it is remembered.
+	 *
+	 * @method processVariables
+	 * @static
+	 * @return {array}
+	 */
+	static function processVariables()
+	{
+		static $names = array('PATH' => 1, 'HOME' => 1, 'LANG' => 1, 'USER' => 1, 'SHELL' => 1, 'TERM' => 1,
+			'SHLVL' => 1, '_' => 1, 'argv' => 1, 'argc' => 1);
+		if (self::$processVariables === null) self::$processVariables = array_intersect_key($_SERVER, $names);
+		$variables = self::$processVariables;
+		foreach (array_intersect_key(self::$environmentFile, $names) as $name => $values) $variables[$name] = $values[0];
+		return $variables;
+	}
+
 	/** @var array name => array(value in the project's .env, value the process was given or false) */
 	protected static $environmentFile = array();
 

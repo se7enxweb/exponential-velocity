@@ -693,6 +693,8 @@ if ($servingFromPhar) {
 require_once dirname(__DIR__) . '/src/Q/WebServer/OwnClasses.php';
 Q_WebServer_OwnClasses::claim();
 require_once dirname(__DIR__) . '/src/Q/WebServer/State.php';
+// Before any code of the project runs: its autoloader, a warm-up.
+Q_WebServer_State::processVariables();
 
 // Initialize project root
 // In standalone mode: Q::init() sets up autoloading from classes/ and handlers/
