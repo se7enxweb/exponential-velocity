@@ -338,6 +338,19 @@ jobs:
           tools: composer
           coverage: none
 
+      # setup-php switches off the security check of Composer
+      - name: Keep the security check of Composer on
+        shell: bash
+        run: echo COMPOSER_NO_AUDIT=0 >> "$GITHUB_ENV"
+
+      - name: The next steps have the security check on
+        shell: powershell
+        run: |
+          if ($env:COMPOSER_NO_AUDIT -ne '0') {
+            Write-Output "::error::COMPOSER_NO_AUDIT is '$env:COMPOSER_NO_AUDIT', so Composer leaves out its security check"
+            exit 1
+          }
+
       - name: Exponential fixture (SQLite)
         shell: powershell
         run: |
