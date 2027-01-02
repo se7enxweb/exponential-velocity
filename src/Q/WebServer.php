@@ -4881,7 +4881,7 @@ class Q_WebServer
 						return false;
 					}
 				}
-				self::serveStaticFile($client, $fsPath, $method, $parsed['headers'], !empty($parsed['_keepAlive']));
+				self::serveStaticFile($client, $fsPath, $method, $parsed['headers'], !empty($parsed['_keepAlive']), $path);
 				return false;
 			}
 		}
@@ -4987,7 +4987,7 @@ class Q_WebServer
 		if (!in_array($ext, self::$allowedExtensions) or !self::insideRoot($fbPath)) return null;
 		if ($status === 200) {
 			self::serveStaticFile($client, $fbPath, $method, $parsed['headers'] ?? array(),
-				!empty($parsed['_keepAlive']));
+				!empty($parsed['_keepAlive']), (string) ($parsed['path'] ?? ''));
 			return false;
 		}
 		$body = @file_get_contents($fbPath);
@@ -6604,7 +6604,19 @@ WORKER;
 		return false;
 	}
 
-	private static function serveStaticFile($client, $fsPath, $method, $reqHeaders, $keepAlive = false)
+	/**
+	 * Answer a request with a file, or 403 when the file may not go out.
+	 * @method serveStaticFile
+	 * @static
+	 * @private
+	 * @param {resource} $client
+	 * @param {string} $fsPath The file
+	 * @param {string} $method
+	 * @param {array} $reqHeaders
+	 * @param {boolean} [$keepAlive=false]
+	 * @param {string} [$path=''] The path the request named: what an error page is given, never $fsPath
+	 */
+	private static function serveStaticFile($client, $fsPath, $method, $reqHeaders, $keepAlive = false, $path = '')
 	{
 		$ext = strtolower(pathinfo($fsPath, PATHINFO_EXTENSION));
 		if (!in_array($ext, self::$allowedExtensions)) {
@@ -6613,7 +6625,7 @@ WORKER;
 		}
 		// A link inside the root may still point outside it.
 		if (!self::insideRoot($fsPath)) {
-			self::sendResponse($client, 403, self::renderErrorPage(403, $fsPath), 'text/html; charset=utf-8');
+			self::sendResponse($client, 403, self::renderErrorPage(403, $path), 'text/html; charset=utf-8');
 			return;
 		}
 
