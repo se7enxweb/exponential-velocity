@@ -65,6 +65,12 @@ edited down to what a reader actually needs.
 
 ---
 
+## Unreleased
+
+- **Fixed:** a file the server refuses to send (an extension that is not listed, or a link that leads outside the
+  site's folder) is answered 403 without the PHP warning "Undefined variable $path" in the log. An application's own
+  `errors/403.php` gets the path the request named in `$_path`, as it does for every other 403.
+
 ## v0.0.5.4 — pages of front controllers that return the application, and no more 502 at every second POST
 
 `composer update` is enough: a requirement of `~0.0.5.0` covers this version. No setting has to be changed.
